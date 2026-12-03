@@ -290,3 +290,23 @@ Only a newly validated backup permits normal retention rotation. Backup health
 uses the same 6 GiB start threshold; restore/rehearsal and archive-upload limits
 are separate and unchanged. The installed backup scripts are separate from the
 versioned worker entry point and must be deployed together with this policy change.
+
+## 新闻批次归档、消费与回退
+
+生产采集工作流 `bloomberg-news.yml` 分别保留新浪、彭博原文和彭博译文七天。只有
+master 上的生产投递运行生成可消费的归档。`NEWS_BATCH_PULL_ENABLED=true`
+关闭该工作流的直投，清除此变量即可恢复 HTTPS / SSH 投递，归档继续。
+
+火山主机安装 `news_batch_pull.py`、`news_batch_import.cjs` 和 `news_batch_audit.py`
+到 `/opt/stock/deploy/`，首次在目标库执行 `news_batch_receipt.sql`，再安装同目录的
+`stock-news-batch-pull.service` 和 `.timer`。拉取进度和已下载的待处理文件保存在
+`/srv/stock/state/news-batch-pull/`。MySQL 中 `t_news_batch_receipt` 与本批新闻同事务提交。
+保留本地队列以便故障恢复。超过 15 分钟的积压会在服务日志产生 `NEWS_BATCH_ALERT`。
+中断超过七天时应核查 GitHub 产物过期和本地缓存覆盖情况。
+
+中断演练使用 `--shadow` 和单独的 `stock_news_batch_rehearsal` 库，该模式不发布快照。
+暂停演练定时器期间保持 GitHub 采集，恢复后用 `news_batch_audit.py --shadow RUN_ID ...`
+从 GitHub 重新下载指定完整轮次的归档，核对逐批回执、文章 ID 全集和重复行。
+再用 `news_batch_pull.py --shadow --replay` 重放并复核。上述命令需要与调度服务相同的
+GitHub 读取环境；生产核验省略 audit 的 `--shadow`。回退时先恢复直投并核验回执，
+再停止拉取定时器，保留回执与队列。
