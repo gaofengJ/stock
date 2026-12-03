@@ -1,0 +1,13 @@
+[Unit]
+Description=Commit archived GitHub news batches to the stock database
+After=network-online.target docker.service
+ConditionPathExists=/etc/stock/production.enabled
+ConditionPathExists=/etc/stock-news-delivery.enabled
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/stock-news-dispatch.env
+ExecStart=/usr/bin/python3 -B /opt/stock/deploy/news_batch_pull.py
+TimeoutStartSec=30min
+UMask=0077
+NoNewPrivileges=yes
