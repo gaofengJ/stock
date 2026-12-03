@@ -17,3 +17,12 @@ export function linkedSelection(query: string): Partial<Selection> {
 export function marketHref(path: string, selection: Pick<Selection, 'date' | 'scope'>, extra: Record<string, string> = {}) {
   return `${path}/?${new URLSearchParams({ date: selection.date, scope: selection.scope, ...extra })}`;
 }
+
+export function reviewFilters(query: Pick<URLSearchParams, 'get'>): Record<string, string> {
+  const result: Record<string, string> = {};
+  ['reviewFilter', 'reviewQ', 'reviewStrategy', 'reviewPage', 'reviewSize', 'reviewSort'].forEach((key) => {
+    const value = query.get(key);
+    if (value) result[key] = value;
+  });
+  return result;
+}

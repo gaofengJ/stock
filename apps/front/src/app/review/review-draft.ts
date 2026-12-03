@@ -3,6 +3,7 @@ export interface ReviewDraft {
   selected: ReviewPick[];
   notes: Record<string, string>;
   riskNotes: Record<string, string>;
+  marketJudgment?: string;
   focus: string;
   exit: string;
   reason: string;
@@ -34,6 +35,7 @@ export function parseDraft(raw: string | null): ReviewDraft {
     selected,
     notes: records(value.notes),
     riskNotes: records(value.riskNotes),
+    ...(text(value.marketJudgment) ? { marketJudgment: text(value.marketJudgment) } : {}),
     focus: text(value.focus),
     exit: text(value.exit),
     reason: text(value.reason),

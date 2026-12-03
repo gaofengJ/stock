@@ -16,7 +16,6 @@ export interface ReviewDocument {
 export function reviewMarkdown(document: ReviewDocument) {
   const fields = (values: ReviewField[], indent = '') => values.map(({ label, text }) => `${indent}${label}：${text.replace(/\n/g, `\n${indent}`)}`).join('\n');
   return [
-    `# ${document.title}`,
     ...document.metadata,
     ...document.sections.flatMap((section) => [
       `## ${section.title}`,

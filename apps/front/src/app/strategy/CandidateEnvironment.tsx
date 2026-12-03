@@ -15,7 +15,7 @@ import { allowedPath } from '@/auth/client';
 
 interface Environment { date: string; market: MarketStats | null; breadth: MarketBreadth | null }
 
-export default function CandidateEnvironment({ date }: { date: string }) {
+export default function CandidateEnvironment({ date, reviewLink }: { date: string; reviewLink?: React.ReactNode }) {
   const [data, setData] = useState<Environment | null>(null);
   const [error, setError] = useState(''); const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(false); const { user } = useAccount();
@@ -36,6 +36,20 @@ export default function CandidateEnvironment({ date }: { date: string }) {
     { label: '20日均线上方占比', value: current?.breadth?.ma20.ratio, unit: '%' },
     { label: '60日均线上方占比', value: current?.breadth?.ma60.ratio, unit: '%' },
     { label: '市场成交额', value: current?.market?.amount, unit: '亿元' },
+    ...(reviewLink ? [
+      {
+        label: '涨停', digits: 0, value: current?.market?.limitUp, unit: '家',
+      },
+      {
+        label: '跌停', digits: 0, value: current?.market?.limitDown, unit: '家',
+      },
+      {
+        label: '炸板', digits: 0, value: current?.market?.broken, unit: '家',
+      },
+      {
+        label: '最高连板', digits: 0, value: current?.market?.maxHeight, unit: '板',
+      },
+    ] : []),
   ];
   return (
     <Card
@@ -54,7 +68,7 @@ export default function CandidateEnvironment({ date }: { date: string }) {
           <HelpTooltip label="大盘环境" title="沪深京全部A股，均线采用复权价格；仅作背景参考，不影响选股。" />
         </Space>
 )}
-      extra={date && allowedPath(user, '/analysis/overview') ? <Link href={`/analysis/overview/?date=${date}&scope=all`}>查看大盘</Link> : undefined}
+      extra={reviewLink ?? (date && allowedPath(user, '/analysis/overview') ? <Link href={`/analysis/overview/?date=${date}&scope=all`}>查看大盘</Link> : undefined)}
     >
       {error ? <Alert type="warning" showIcon message={error} action={<Button size="small" onClick={() => setAttempt((v) => v + 1)}>重试</Button>} /> : (
         <div className="strategy-environment-grid" aria-busy={loading}>
@@ -63,7 +77,7 @@ export default function CandidateEnvironment({ date }: { date: string }) {
               <span className="strategy-environment-label">{metric.label}</span>
               {loading || !date ? <Skeleton.Input active size="small" style={{ width: 100 }} /> : (
                 <div className="strategy-environment-value">
-                  <strong>{numberText(metric.value)}</strong>
+                  <strong>{numberText(metric.value, metric.digits)}</strong>
                   {metric.value != null && <span className="strategy-environment-unit">{metric.unit}</span>}
                 </div>
               )}

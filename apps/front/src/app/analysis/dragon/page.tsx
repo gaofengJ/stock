@@ -22,7 +22,6 @@ import { useMarket } from '../components/MarketContext';
 import useMarketData from '../components/useMarketData';
 import { DataState, SectionTitle } from '../components/MarketCharts';
 import { DragonDetails } from '../components/DragonDrawer';
-import { marketHref } from '../components/market-navigation';
 import {
   dragonRowKey, filterDragonRows, flowValue, fundingPeriod, periodLabels, periodValue,
 } from './dragon-display';
@@ -35,7 +34,7 @@ const extraFields = {
 
 export default function Page() {
   const { sector, setSector } = useSectorSelection();
-  const { date, scope } = useMarket();
+  const { date, marketLink } = useMarket();
   const params = useSearchParams();
   const router = useRouter();
   const code = /^\d{6}\.(SH|SZ|BJ)$/.test(params.get('code') || '') ? params.get('code') || '' : '';
@@ -66,8 +65,8 @@ export default function Page() {
   const changeFilters = useCallback((change: Record<string, string>) => {
     scrollPending.current = false;
     // A new filter starts a new list selection; no hidden stock detail survives it.
-    router.replace(marketHref('/analysis/dragon', { date, scope }, { ...filterParams, ...change }), { scroll: false });
-  }, [date, scope, filterParams, router]);
+    router.replace(marketLink('/analysis/dragon', { ...filterParams, ...change }), { scroll: false });
+  }, [marketLink, filterParams, router]);
   useEffect(() => setKeyword(linkedKeyword), [linkedKeyword]);
   useEffect(() => {
     if (keyword === linkedKeyword) return undefined;
@@ -76,7 +75,7 @@ export default function Page() {
   }, [keyword, linkedKeyword, changeFilters]);
   const open = (r: DragonListing) => {
     scrollPending.current = true;
-    router.push(marketHref('/analysis/dragon', { date, scope }, { ...filterParams, code: r.tsCode, reason: r.reason }), { scroll: false });
+    router.push(marketLink('/analysis/dragon', { ...filterParams, code: r.tsCode, reason: r.reason }), { scroll: false });
     if (selectedKey === dragonRowKey(r)) {
       detail.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       scrollPending.current = false;
@@ -84,7 +83,7 @@ export default function Page() {
   };
   const clear = (returnToList = false) => {
     scrollPending.current = false;
-    router.replace(marketHref('/analysis/dragon', { date, scope }, filterParams), { scroll: false });
+    router.replace(marketLink('/analysis/dragon', filterParams), { scroll: false });
     if (returnToList) list.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
   useEffect(() => {
@@ -199,7 +198,7 @@ export default function Page() {
                 </div>
                 <InteractionButton intent="expand" expanded onClick={() => clear(true)} aria-controls="dragon-detail">收起明细</InteractionButton>
               </div>
-              <DragonDetails stock={selected} date={resultDate} reason={selected.reason} active={!loading && !error} availableReasons={rows.filter((r) => r.tsCode === selected.tsCode).map((r) => r.reason)} onReasonChange={(reason) => router.replace(marketHref('/analysis/dragon', { date, scope }, { ...filterParams, code: selected.tsCode, reason }), { scroll: false })} />
+              <DragonDetails stock={selected} date={resultDate} reason={selected.reason} active={!loading && !error} availableReasons={rows.filter((r) => r.tsCode === selected.tsCode).map((r) => r.reason)} onReasonChange={(reason) => router.replace(marketLink('/analysis/dragon', { ...filterParams, code: selected.tsCode, reason }), { scroll: false })} />
             </DataState>
           )}
           {!selected && code && !loading && !error && <Alert type="info" showIcon message="所选上榜记录不在当前日期、范围或筛选结果中" action={<Button size="small" onClick={() => clear()}>清除定位</Button>} />}

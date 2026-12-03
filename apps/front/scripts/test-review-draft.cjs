@@ -7,7 +7,7 @@ const ts = require('typescript');
 function load(file, imports = {}, storage) {
   const exports = {};
   const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/app/review', file), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   new Function('require', 'exports', 'localStorage', code)((name) => imports[name] || require(name), exports, storage);
   return exports;
@@ -26,6 +26,7 @@ test('export retains the preview snapshot, multiline notes and optional holdings
   };
   const original = structuredClone(snapshot);
   const markdown = reviewMarkdown(snapshot);
+  assert.doesNotMatch(markdown, /^# /m);
   for (const text of ['第一行\n第二行 <script>仍作为文本</script>', '风险核验：资料待核验', '重点观察：市场量能', '成本价格差：0.00%', snapshot.metadata[0]]) assert(markdown.includes(text));
   assert.deepEqual(snapshot, original);
   assert.equal(reviewMarkdown(snapshot), markdown);
@@ -96,9 +97,10 @@ test('restoring does not overwrite storage; edits persist immediately and surviv
   const render = mount(storage);
   assert.equal(writes, 0);
   assert.equal(render().draft.focus, '原计划');
-  render().update({ focus: '更新计划' }); render().update({ exit: '退出条件' });
+  render().update({ focus: '更新计划', marketJudgment: '量能收缩' }); render().update({ exit: '退出条件' });
   const restored = mount(storage)();
   assert.equal(restored.draft.focus, '更新计划');
+  assert.equal(restored.draft.marketJudgment, '量能收缩');
   assert.equal(restored.draft.exit, '退出条件');
   assert.deepEqual(restored.draft.selected, [pick(1)]);
   assert.equal(writes, 2);
@@ -130,4 +132,38 @@ test('calendar dates reject overflow and cap sorting handles two missing values'
   assert.equal(interactions.compareCap(null,1),1);
   assert.equal(interactions.compareCap(1,null),-1);
   assert.equal(interactions.compareCap(10,20),-10);
+});
+
+
+test('guided market navigation keeps the original review date and only its candidate filters', () => {
+  const React = require('react');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const navigation = load('../analysis/components/market-navigation.ts');
+  const query = new URLSearchParams('date=2026-10-22&fromReview=2026-10-23&reviewQ=示例&reviewSort=descend&theme=昨日热点');
+  const denied = new Set();
+  const Nav = load('ReviewMarketNavigation.tsx', {
+    'next/navigation': { useSearchParams: () => query },
+    '@/components/Interaction': { default: 'a' },
+    '@/auth/Boundary': { useAccount: () => ({ user: {} }) },
+    '@/auth/client': { allowedPath: (_, path) => !denied.has(path) },
+    '@/api/market': {},
+    '../analysis/components/market-navigation': navigation,
+    './review-interactions': interactions,
+    antd: { Space: ({ children }) => children },
+  }).default;
+  const render = (props) => renderToStaticMarkup(React.createElement(Nav, props)).replaceAll('&amp;', '&');
+  const detail = { date: '2026-10-22', path: '/analysis/overview', scope: 'gem' };
+  const html = render(detail);
+  assert(html.includes('/review/?date=2026-10-23&reviewQ=%E7%A4%BA%E4%BE%8B&reviewSort=descend'));
+  assert(html.includes('/analysis/senti/?date=2026-10-22&scope=gem&fromReview=2026-10-23'));
+  assert(!html.includes('theme='));
+  denied.add('/analysis/senti');
+  assert(render(detail).includes('/analysis/limits/'));
+  denied.add('/review');
+  assert.equal(render(detail), '');
+  denied.clear();
+  query.delete('fromReview');
+  assert.equal(render(detail), '');
+  query.set('fromReview', '2026-02-30');
+  assert.equal(render(detail), '');
 });

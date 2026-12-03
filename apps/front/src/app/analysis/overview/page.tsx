@@ -13,7 +13,6 @@ import { allowedPath } from '@/auth/client';
 import { changeClass, numberText } from '@/utils/format';
 import MarketResearch from '@/components/LiveResearch/MarketResearch';
 import DeferredChart from '@/components/DeferredChart';
-import { marketHref } from '../components/market-navigation';
 import MarketShell, { scopes } from '../components/MarketShell';
 import useMarketData from '../components/useMarketData';
 import { useMarket } from '../components/MarketContext';
@@ -32,7 +31,7 @@ export default function OverviewPage() {
   const {
     data, loading, error, retry,
   } = useMarketData<MarketSeries>('overview', { days: 730 });
-  const { scope, date } = useMarket();
+  const { scope, date, marketLink } = useMarket();
   const { user } = useAccount();
   const [index, setIndex] = useState<string | null>(null);
   const [amountWindow, setAmountWindow] = useState<ChartWindow>({ period: 'day', count: 60 });
@@ -55,7 +54,7 @@ export default function OverviewPage() {
           <>
             <div className="market-section-toolbar market-breadth-heading">
               <SectionTitle title="市场概况" description="统计所选范围内有成交的A股，包含ST；与市场情绪的涨跌分布口径一致。" />
-              {allowedPath(user, '/analysis/senti') && <Link href={marketHref('/analysis/senti', { date, scope })} className="market-detail-link">查看市场情绪与涨跌分布</Link>}
+              {allowedPath(user, '/analysis/senti') && <Link href={marketLink('/analysis/senti')} className="market-detail-link">查看市场情绪与涨跌分布</Link>}
             </div>
             <Metrics items={[
               {

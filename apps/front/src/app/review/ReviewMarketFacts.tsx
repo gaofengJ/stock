@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
 import { marketRequest, MarketSeries, MarketStats } from '@/api/market';
 import { allowedPath } from '@/auth/client';
 import { useAccount } from '@/auth/Boundary';
 import { numberText } from '@/utils/format';
+import ReviewMarketNavigation from './ReviewMarketNavigation';
 import type { ThemeBoard } from '../analysis/limits/theme-review.types';
 
 export default function ReviewMarketFacts({ date }: { date: string }) {
@@ -32,8 +32,8 @@ export default function ReviewMarketFacts({ date }: { date: string }) {
     if (limits) {
       marketRequest<ThemeBoard>('theme-review', query, config).then(({ data }) => {
         if (show(data.date) && data.ready) {
-          const ranked = data.groups.filter((group) => group.count > 0).sort((a, b) => b.count - a.count);
-          setThemes(ranked.slice(0, 3).map((group) => `${group.name}（${group.count} 家）`).join('、') || (data.total === 0 ? '当日无涨停' : '暂缺'));
+          const ranked = data.groups.filter((group) => group.count > 0 && group.name !== '题材待补充').sort((a, b) => b.count - a.count);
+          setThemes(ranked.slice(0, 3).map((group) => `${group.name}（${group.count} 家）`).join('、') || (data.total === 0 ? '当日无涨停' : '题材归类待补充'));
         }
       }).catch(() => {});
     }
@@ -42,13 +42,15 @@ export default function ReviewMarketFacts({ date }: { date: string }) {
   const amount = market?.amount;
   const change = amount != null && previous != null ? numberText(amount - previous) : '暂缺';
   return (
-    <section className="review-market-facts" aria-label="当日市场数据">
+    <section id="review-market" className="review-market-facts" aria-label="当日市场数据">
       <strong>{date}</strong>
       <span>{`成交额 ${amount != null ? `${numberText(amount)} 亿元` : '暂缺'}`}</span>
       <span>{`较上日 ${change}${change === '暂缺' ? '' : ' 亿元'}`}</span>
       <span>{`上涨 ${market?.up ?? '暂缺'} / 下跌 ${market?.down ?? '暂缺'}`}</span>
+      <span>{`涨停 ${market?.limitUp ?? '暂缺'} / 跌停 ${market?.limitDown ?? '暂缺'}`}</span>
+      <span>{`最高连板 ${market?.maxHeight == null ? '暂缺' : `${market.maxHeight} 板`}`}</span>
       {limits && <span>{`涨停题材：${themes || '暂缺'}`}</span>}
-      {overview && <Link href={`/analysis/overview/?date=${date}`} target="_blank" rel="noreferrer">查看市场概览</Link>}
+      <ReviewMarketNavigation date={date} />
     </section>
   );
 }

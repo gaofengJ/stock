@@ -227,7 +227,7 @@ export default function ThemeReview({ keyword, height, sector }: { keyword: stri
           </span>
           <span>
             题材
-            <strong>{data?.ready ? groups.length : '—'}</strong>
+            <strong>{data?.ready ? groups.filter((group) => group.name !== '题材待补充').length : '—'}</strong>
             <small>个</small>
           </span>
           <span>

@@ -13,6 +13,7 @@ import { analysisSiderMenuItems } from '@/components/Layout/config';
 import CSearchForm from '@/components/common/CSearchForm';
 import { EHeaderMenuKey } from '@/components/Layout/enum';
 import { LoadingOverlay } from '@/components/Loading';
+import ReviewMarketNavigation from '../../review/ReviewMarketNavigation';
 import { useMarket } from './MarketContext';
 import { scopes } from './market-display';
 import './market.sass';
@@ -45,6 +46,7 @@ export default function MarketShell({
   return (
     <Layout headerMenuActive={EHeaderMenuKey.analysis} asideMenuItems={analysisMenu} asideMenuActive={path}>
       <div className="market-page p-16 rounded-[6px] bg-bg-white">
+        <ReviewMarketNavigation path={path} date={date} scope={scope} />
         <div className="market-heading">
           <Typography.Title level={1}>{title}</Typography.Title>
           {dateFilter && <HelpTooltip label={title} title={`数据日期：${date || '暂无可用交易日'}。更新于北京时间 ${beijingTime(status?.dateUpdates?.[date])}，为盘后数据。`} />}

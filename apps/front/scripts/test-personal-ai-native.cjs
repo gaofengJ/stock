@@ -130,7 +130,8 @@ test('manual review export retains notes and stock conditions without requiring 
   value.private.marketJudgment = '市场原文'; value.private.lesson = '当日总结原文'; value.private.strongPlan = '旧版计划也保留';
   value.workspace = { items: [], draft: { selected: [{ tsCode: '000001.SZ', name: '测试股份' }], notes: { '000001.SZ': '触发和放弃条件' }, riskNotes: { '000001.SZ': '公告核验记录' } } };
   const before = JSON.stringify(value);
-  const output = recordText('2026-10-23', value);
+  const output = recordText(value);
+  assert.doesNotMatch(output, /^# /m);
   for (const text of ['市场原文', '当日总结原文', '旧版计划也保留', '000001.SZ', '触发和放弃条件', '公告核验记录']) assert.ok(output.includes(text));
   assert.doesNotMatch(output, /由 AI 生成/);
   assert.equal(JSON.stringify(value), before, 'export must not mutate the saved structure');

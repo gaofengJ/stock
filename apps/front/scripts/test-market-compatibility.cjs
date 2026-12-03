@@ -12,6 +12,7 @@ const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/app
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 },
 }).outputText;
 new Function('require', 'exports', code)((name) => {
+  if (name === '../../review/ReviewMarketNavigation') return { default: () => null };
   if (name === './MarketContext') return { useMarket: () => state };
   if (name === '@/components/Loading') return { default: () => React.createElement('span', null, 'loading') };
   if (name === 'antd') return { Alert: () => null };

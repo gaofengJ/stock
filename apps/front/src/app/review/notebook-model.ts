@@ -173,7 +173,7 @@ export function nativeAnswer(body: string): string | null {
 }
 
 /** Manual export is independent of article generation and retains every recorded field. */
-export function recordText(date: string, value: NotebookContent) {
+export function recordText(value: NotebookContent) {
   const draft = value.workspace?.draft;
   const picks = draft?.selected.map((pick) => `### ${pick.name} ${pick.tsCode}
 
@@ -183,5 +183,5 @@ export function recordText(date: string, value: NotebookContent) {
   const notes = internalFields.filter(([key]) => value.private[key]?.trim() && (key !== 'toolEvidence' || !picks.length)).map(([key, label]) => `## ${key === 'lesson' ? '当日总结' : label}
 
 ${value.private[key]}`);
-  return [`# ${date} 复盘记录`, ...notes, '## 观察股票', ...(picks.length ? picks : ['未选观察股票'])].join('\n\n');
+  return [...notes, '## 观察股票', ...(picks.length ? picks : ['未选观察股票'])].join('\n\n');
 }
