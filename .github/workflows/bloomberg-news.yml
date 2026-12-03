@@ -50,13 +50,33 @@ jobs:
         id: sina
         continue-on-error: true
         run: python3 .github/scripts/sina_relay.py collect --file sina.json
+      - name: Archive Sina for server pull
+        id: archive_sina
+        if: always() && steps.sina.outcome == 'success' && (github.event_name == 'schedule' || inputs.deliver)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-news-batch-v1-sina-${{ github.run_attempt }}
+          path: sina.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Collect public market headlines and summaries
         id: bloomberg
         continue-on-error: true
         run: python3 .github/scripts/bloomberg_relay.py collect --file bloomberg.json
+      - name: Archive Bloomberg originals for server pull
+        id: archive_bloomberg
+        if: always() && steps.bloomberg.outcome == 'success' && (github.event_name == 'schedule' || inputs.deliver)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-news-batch-v1-bloomberg-${{ github.run_attempt }}
+          path: bloomberg.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Deliver original Bloomberg over HTTPS with SSH fallback
         id: original_bloomberg
-        if: steps.bloomberg.outcome == 'success'
+        if: steps.bloomberg.outcome == 'success' && (vars.NEWS_BATCH_PULL_ENABLED != 'true' || (github.event_name == 'workflow_dispatch' && !inputs.deliver))
         continue-on-error: true
         env:
           UPLOAD_KEY: ${{ secrets.VOLC_REHEARSAL_UPLOAD_KEY }}
@@ -72,7 +92,7 @@ jobs:
           python3 ops/volc/upload_news.py --directory "$feed_dir" --key "$key" --known-hosts ops/volc/known_hosts --mode "$NEWS_MODE" --transport https-with-ssh
       - name: Deliver Sina independently over HTTPS with SSH fallback
         id: original_sina
-        if: steps.sina.outcome == 'success'
+        if: steps.sina.outcome == 'success' && (vars.NEWS_BATCH_PULL_ENABLED != 'true' || (github.event_name == 'workflow_dispatch' && !inputs.deliver))
         continue-on-error: true
         env:
           UPLOAD_KEY: ${{ secrets.VOLC_REHEARSAL_UPLOAD_KEY }}
@@ -151,9 +171,19 @@ jobs:
             echo '::warning::Translation unavailable; original delivery outcome is reported separately.'
           fi
           du -sh .argos-venv .argos .translation-cache 2>/dev/null || true
+      - name: Archive Bloomberg translations for server pull
+        id: archive_translation
+        if: always() && steps.translate.outcome == 'success' && (github.event_name == 'schedule' || inputs.deliver)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-news-batch-v1-translation-${{ github.run_attempt }}
+          path: bloomberg.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Deliver translation independently over HTTPS with SSH fallback
         id: translated_upload
-        if: steps.translate.outcome == 'success'
+        if: steps.translate.outcome == 'success' && (vars.NEWS_BATCH_PULL_ENABLED != 'true' || (github.event_name == 'workflow_dispatch' && !inputs.deliver))
         continue-on-error: true
         env:
           UPLOAD_KEY: ${{ secrets.VOLC_REHEARSAL_UPLOAD_KEY }}
@@ -167,8 +197,15 @@ jobs:
           printf '%s\n' "$UPLOAD_KEY" > "$key"
           cp bloomberg.json "$feed_dir/bloomberg.json"
           python3 ops/volc/upload_news.py --directory "$feed_dir" --key "$key" --known-hosts ops/volc/known_hosts --mode "$NEWS_MODE" --transport https-with-ssh
+      - name: Require archives for every collected batch
+        if: always() && (github.event_name == 'schedule' || inputs.deliver)
+        env:
+          SINA: ${{ steps.sina.outcome == 'success' && steps.archive_sina.outcome == 'success' }}
+          BLOOMBERG: ${{ steps.bloomberg.outcome == 'success' && steps.archive_bloomberg.outcome == 'success' }}
+          TRANSLATION: ${{ steps.translate.outcome != 'success' || steps.archive_translation.outcome == 'success' }}
+        run: test "$SINA" = true && test "$BLOOMBERG" = true && test "$TRANSLATION" = true
       - name: Report source delivery outcomes
-        if: always()
+        if: always() && (vars.NEWS_BATCH_PULL_ENABLED != 'true' || (github.event_name == 'workflow_dispatch' && !inputs.deliver))
         env:
           BLOOMBERG_COLLECTION: ${{ steps.bloomberg.outcome }}
           SINA_COLLECTION: ${{ steps.sina.outcome }}
