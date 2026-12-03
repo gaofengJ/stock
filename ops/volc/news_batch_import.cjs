@@ -59,7 +59,7 @@ async function importBatch(q, batch) {
     [source, [...unique.keys()]]);
   const actual = createHash('sha256').update(found.map(r => r.dedupe_key).sort().join('\n')).digest('hex');
   if (actual !== keyHash) throw Error('Stored article identities differ from batch');
-  await q.query('INSERT INTO t_news_batch_receipt(artifact_id,run_id,source,digest,generated_at,item_count,keys_hash) VALUES(?,?,?,?,?,?,?)',
+  await q.query('INSERT INTO t_news_batch_receipt(artifact_id,run_id,source,digest,generated_at,item_count,keys_hash,committed_at) VALUES(?,?,?,?,?,?,?,UTC_TIMESTAMP(3))',
     [artifact, batch.run, source, digest, generated, unique.size, keyHash]);
   if (!historical && Date.now() - Date.parse(feed.generated_at) < 45 * 60 * 1000) {
     await q.query("UPDATE t_news_source SET status='ok',last_attempt=UTC_TIMESTAMP(3),last_success=?,last_error='',last_added=?,consecutive_failures=0 WHERE source=? AND enabled=1 AND (last_success IS NULL OR last_success<=?)",
