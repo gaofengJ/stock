@@ -38,7 +38,15 @@ class CutoverTest(unittest.TestCase):
         self.assertIn('deliver:', news)
         self.assertIn("vars.VOLC_PRODUCTION_ENABLED == 'true'", news)
         self.assertNotIn('  push:', news)
-        self.assertEqual(news.count("(github.event_name == 'schedule' || inputs.deliver)"), 3)
+        steps = news.split('      - ')
+        for key in ('archive_sina', 'archive_bloomberg', 'archive_translation',
+                    'original_sina', 'original_bloomberg', 'translated_upload'):
+            step, = [step for step in steps if 'id: ' + key + '\n' in step]
+            self.assertIn("(github.event_name == 'schedule' || inputs.deliver)", step)
+            if key.startswith('archive_'):
+                self.assertIn('actions/upload-artifact@', step)
+            else:
+                self.assertIn("vars.NEWS_BATCH_PULL_ENABLED != 'true'", step)
 
     def test_renderer_never_overwrites_or_installs_workflows(self):
         with tempfile.TemporaryDirectory() as temp:
