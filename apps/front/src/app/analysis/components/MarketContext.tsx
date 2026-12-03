@@ -7,10 +7,14 @@ import {
 } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { marketRequest, MarketScope, MarketStatus } from '@/api/market';
-import { defaultSelection, linkedSelection, Selection } from './market-navigation';
+import { validDate } from '../../review/review-interactions';
+import {
+  defaultSelection, linkedSelection, marketHref, reviewFilters, Selection,
+} from './market-navigation';
 
 interface MarketSelection {
   date: string; selectedDate: string; scope: MarketScope; days: number; status: MarketStatus | null; error: string;
+  marketLink: (path: string, extra?: Record<string, string>) => string;
   retry: () => void;
   select: (value: { date?: string; scope?: MarketScope; days?: number }) => void;
 }
@@ -19,6 +23,8 @@ export function MarketProvider({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const query = useSearchParams().toString();
   const [selections, setSelections] = useState<Record<string, Selection & { query?: string }>>({});
+  const reviewDate = new URLSearchParams(query).get('fromReview') || '';
+  const fromReview = validDate(reviewDate);
   const saved = selections[path] || defaultSelection;
   const limitsPage = path.replace(/\/$/, '') === '/analysis/limits';
   const selection = useMemo(() => {
@@ -57,14 +63,19 @@ export function MarketProvider({ children }: { children: React.ReactNode }) {
     selectedDate: selection.date,
     status,
     error,
+    marketLink: (target: string, extra: Record<string, string> = {}) => marketHref(
+      target,
+      { date: selection.date || status?.latestDate || '', scope: selection.scope },
+      fromReview ? { fromReview: reviewDate, ...reviewFilters(new URLSearchParams(query)), ...extra } : extra,
+    ),
     retry: () => setAttempt((v) => v + 1),
     select: (change: Partial<Selection>) => {
-      if (limitsPage && (change.date || change.scope)) {
+      if ((limitsPage || fromReview) && (change.date || change.scope)) {
         updatePageQuery({ date: change.date || selection.date || status?.latestDate || undefined, scope: change.scope || selection.scope });
       }
       setSelections((old) => ({ ...old, [path]: { ...selection, ...change } }));
     },
-  }), [selection, status, error, path, query, limitsPage]);
+  }), [selection, status, error, path, query, limitsPage, fromReview, reviewDate]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 export function useMarket() {

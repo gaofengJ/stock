@@ -14,7 +14,6 @@ import dayjs from 'dayjs';
 import SectorFilter from '@/components/SectorFilter';
 import StrongTrajectories from '../components/StrongTrajectories';
 import { useMarket } from '../components/MarketContext';
-import { marketHref } from '../components/market-navigation';
 import { promotionTooltip } from '../components/promotion-display';
 import MarketCompatibility from '../components/MarketCompatibility';
 import LegacyPage from './LegacyPage';
@@ -69,7 +68,9 @@ function ChainsPage() {
   const params = useSearchParams();
   const tab = chainView(params.get('view'));
   const sector = params.get('sector') || undefined;
-  const { date, scope, status } = useMarket();
+  const {
+    date, scope, status, marketLink,
+  } = useMarket();
   const [detailDate, setDetailDate] = useState<string>();
   const navigate = (view: string, changes: Record<string, string | undefined> = {}) => {
     const query = new URLSearchParams(params.toString());
@@ -173,7 +174,7 @@ function ChainsPage() {
                           title: '操作',
                           key: 'actions',
                           width: 100,
-                          render: (_, r) => <Link href={marketHref('/analysis/chains', { date, scope }, { view: 'trajectory', code: r.tsCode })}>多日轨迹</Link>,
+                          render: (_, r) => <Link href={marketLink('/analysis/chains', { view: 'trajectory', code: r.tsCode })}>多日轨迹</Link>,
                         },
                       ]}
                     />

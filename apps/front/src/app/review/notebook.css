@@ -136,7 +136,7 @@ body:has(.notebook-preview-open) .platform-content:has(.review-page) { overflow:
 .notebook-document { scroll-margin-top: 16px; }
 
 .notebook-toolbar { position: sticky; top: 0; z-index: 20; background: var(--color-surface); padding: 12px 16px; border: 1px solid var(--color-border); border-radius: 6px; box-shadow: 0 2px 8px #00000008; }
-.notebook-stages > *, #review-document, #review-candidates-title { scroll-margin-top: calc(var(--notebook-toolbar-height, 100px) + 16px); }
+.notebook-stages > *, .review-market-facts, #review-document, #review-candidates-title { scroll-margin-top: calc(var(--notebook-toolbar-height, 100px) + 16px); }
 .notebook-toolbar .notebook-flow { position: static; padding: 0; }
 @media (max-width: 767px) { .notebook-toolbar .notebook-flow { display: flex; flex-wrap: nowrap; width: 100%; overflow-x: auto; gap: 8px; } .notebook-toolbar .notebook-flow .ant-btn { width: auto; flex-shrink: 0; } }
 

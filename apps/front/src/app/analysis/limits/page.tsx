@@ -30,7 +30,7 @@ import useMarketData from '../components/useMarketData';
 import { DataState, numberText, SectionTitle } from '../components/MarketCharts';
 import DragonDrawer from '../components/DragonDrawer';
 import { useMarket } from '../components/MarketContext';
-import { linkedLimitType, marketHref } from '../components/market-navigation';
+import { linkedLimitType } from '../components/market-navigation';
 
 const defaultColumns = ['risk', 'pctChg', 'limitTimes', 'topics', 'firstTime', 'lastTime', 'openTimes', 'amount'];
 const fieldNames: Record<string, string> = {
@@ -78,7 +78,7 @@ function LimitsPage() {
   const requestedHeight = Number(params.get('height'));
   const height = [1, 2, 3, 4].includes(requestedHeight) ? requestedHeight : undefined;
   const [visibleColumns, setVisibleColumns] = useState(defaultColumns);
-  const { date, scope } = useMarket();
+  const { date, scope, marketLink } = useMarket();
   const filter = (changes: Record<string, string | undefined>) => updatePageQuery({ date, scope, ...changes });
   const resultsRef = useRef<HTMLDivElement>(null);
   const [tableWidth, setTableWidth] = useState(0);
@@ -93,7 +93,7 @@ function LimitsPage() {
   const risks = useWorkbench('risk', { date }, !!date && !themeView);
   const { user } = useAccount();
   const canReadDragon = allowedPath(user, '/analysis/dragon');
-  const dragonHref = (code?: string) => marketHref('/analysis/dragon', { date, scope }, { ...(sector ? { sector } : {}), ...(code ? { code } : {}) });
+  const dragonHref = (code?: string) => marketLink('/analysis/dragon', { ...(sector ? { sector } : {}), ...(code ? { code } : {}) });
   const dragon = useMarketData<DragonList>('dragon-list', { days: 20 }, !themeView);
   const dragonCodes = new Set(dragon.data?.codes || []);
   const {

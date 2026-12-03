@@ -14,7 +14,6 @@ import { useAccount } from '@/auth/Boundary';
 import { allowedPath } from '@/auth/client';
 import { PopularityChanges } from '../../strategy/PopularityChanges';
 import { useMarket } from '../components/MarketContext';
-import { marketHref } from '../components/market-navigation';
 import { scopes } from '../components/market-display';
 import StrongFeedback from '../components/StrongFeedback';
 import IntradayCountsChart from '../components/IntradayCountsChart';
@@ -27,7 +26,7 @@ import {
 } from '../components/MarketCharts';
 
 function SentimentPage() {
-  const { date, scope } = useMarket();
+  const { date, scope, marketLink } = useMarket();
   const params = useSearchParams();
   const [view, setView] = useState(params.get('view') === 'popularity' ? 'popularity' : 'sentiment');
   const { user } = useAccount();
@@ -52,14 +51,14 @@ function SentimentPage() {
               <SectionTitle title="当日情绪" description="跟随页面交易日期与统计范围；非ST样本。封板率＝收盘涨停家数／触板家数，炸板率＝触板后未封板家数／触板家数。" />
               <Metrics items={[
                 {
-                  title: '涨停家数', className: 'quote-up', value: s.limitUp, suffix: '只', href: allowedPath(user, '/analysis/limits') ? marketHref('/analysis/limits', { date, scope }, { type: 'U' }) : undefined,
+                  title: '涨停家数', className: 'quote-up', value: s.limitUp, suffix: '只', href: allowedPath(user, '/analysis/limits') ? marketLink('/analysis/limits', { type: 'U' }) : undefined,
                 }, {
-                  title: '跌停家数', className: 'quote-down', value: s.limitDown, suffix: '只', href: allowedPath(user, '/analysis/limits') ? marketHref('/analysis/limits', { date, scope }, { type: 'D' }) : undefined,
+                  title: '跌停家数', className: 'quote-down', value: s.limitDown, suffix: '只', href: allowedPath(user, '/analysis/limits') ? marketLink('/analysis/limits', { type: 'D' }) : undefined,
                 }, {
-                  title: '炸板家数', value: s.broken, suffix: '只', href: allowedPath(user, '/analysis/limits') ? marketHref('/analysis/limits', { date, scope }, { type: 'Z' }) : undefined,
+                  title: '炸板家数', value: s.broken, suffix: '只', href: allowedPath(user, '/analysis/limits') ? marketLink('/analysis/limits', { type: 'Z' }) : undefined,
                 },
                 {
-                  title: '最高连板', description: '截至所选交易日，连续收盘涨停的最高天数。', value: s.maxHeight, suffix: '板', href: allowedPath(user, '/analysis/chains') ? marketHref('/analysis/chains', { date, scope }) : undefined,
+                  title: '最高连板', description: '截至所选交易日，连续收盘涨停的最高天数。', value: s.maxHeight, suffix: '板', href: allowedPath(user, '/analysis/chains') ? marketLink('/analysis/chains') : undefined,
                 },
               ]}
               />

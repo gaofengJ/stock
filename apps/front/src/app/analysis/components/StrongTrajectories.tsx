@@ -23,7 +23,6 @@ import { filterTrajectories } from '../chains/chains-display';
 import useMarketData from './useMarketData';
 import { useMarket } from './MarketContext';
 import { DataState, SectionTitle } from './MarketCharts';
-import { marketHref } from './market-navigation';
 import '../chains/chains.css';
 
 function HistoricalSectors({ date, code }: { date: string; code: string }) {
@@ -51,7 +50,7 @@ function HistoricalSectors({ date, code }: { date: string; code: string }) {
 
 export default function StrongTrajectories({ sector, onSectorChange, active }: { sector?: string; onSectorChange: (value?: string) => void; active: boolean }) {
   const screens = Grid.useBreakpoint();
-  const { date, scope } = useMarket(); const { user } = useAccount(); const params = useSearchParams();
+  const { date, scope, marketLink } = useMarket(); const { user } = useAccount(); const params = useSearchParams();
   const router = useRouter();
   const code = /^\d{6}\.(SH|SZ|BJ)$/.test(params.get('code') || '') ? params.get('code') : undefined;
   const [count, setCount] = useState(10);
@@ -204,8 +203,8 @@ export default function StrongTrajectories({ sector, onSectorChange, active }: {
           <HistoricalSectors key={`${detail.row.tsCode}:${detail.cell.date}`} date={detail.cell.date} code={detail.row.tsCode} />
           <Space wrap className="chains-detail-actions">
             <StockLink code={detail.row.tsCode} name={detail.row.name} date={detail.cell.date} />
-            {allowedPath(user, '/analysis/limits') && ['首板', '炸板', '跌停'].some((s) => detail.cell.state === s) && <Link href={marketHref('/analysis/limits', { date: detail.cell.date, scope }, { keyword: detail.row.tsCode, type: recapType(detail.cell.state) })}>查看复盘明细</Link>}
-            {allowedPath(user, '/analysis/limits') && /\d+板/.test(detail.cell.state) && <Link href={marketHref('/analysis/limits', { date: detail.cell.date, scope }, { keyword: detail.row.tsCode, type: 'U' })}>查看复盘明细</Link>}
+            {allowedPath(user, '/analysis/limits') && ['首板', '炸板', '跌停'].some((s) => detail.cell.state === s) && <Link href={marketLink('/analysis/limits', { date: detail.cell.date, keyword: detail.row.tsCode, type: recapType(detail.cell.state) })}>查看复盘明细</Link>}
+            {allowedPath(user, '/analysis/limits') && /\d+板/.test(detail.cell.state) && <Link href={marketLink('/analysis/limits', { date: detail.cell.date, keyword: detail.row.tsCode, type: 'U' })}>查看复盘明细</Link>}
           </Space>
           {showSignals && (
           <>

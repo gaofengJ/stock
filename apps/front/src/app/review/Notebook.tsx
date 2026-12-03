@@ -287,6 +287,11 @@ export default function Notebook({
       </div>
     );
   };
+  const goToRecordStage = (id: string) => {
+    const panel = document.getElementById(`evening-${id}`);
+    panel?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    panel?.querySelector<HTMLElement>('textarea:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true });
+  };
   const allItems = content.workspace?.items || [];
   const archiveFields = internalFields.filter(([key]) => !['marketJudgment', 'themes', 'lesson', 'execution', 'yesterday'].includes(key) && content.private[key]?.trim());
   const hasArchive = archiveFields.length || Object.values(content.public).some(Boolean) || (!isPersonalAiOwner(user) && content.article);
@@ -340,7 +345,7 @@ export default function Notebook({
             <Button
               disabled={!snapshot}
               onClick={() => {
-                const url = URL.createObjectURL(new Blob([recordText(date, current.current)], { type: 'text/markdown;charset=utf-8' }));
+                const url = URL.createObjectURL(new Blob([recordText(current.current)], { type: 'text/markdown;charset=utf-8' }));
                 const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${date}-复盘记录.md`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
               }}
             >
@@ -387,6 +392,8 @@ export default function Notebook({
             )}
             {stage.keys.map(renderField)}
             {stage.id === 'market' && (allItems.length > 0 || removedItem) && collection}
+            {stage.id === 'market' && <Button onClick={() => goToRecordStage('candidates')}>继续看观察股票</Button>}
+            {stage.id === 'candidates' && <Button onClick={() => goToRecordStage('execution')}>继续写当日总结</Button>}
             {stage.id === 'execution' && (
             <details>
               <summary>今日操作</summary>

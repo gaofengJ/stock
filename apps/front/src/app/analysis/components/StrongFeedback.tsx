@@ -18,7 +18,6 @@ import { allowedPath } from '@/auth/client';
 import useMarketData from './useMarketData';
 import { DataState, SectionTitle } from './MarketCharts';
 import { useMarket } from './MarketContext';
-import { marketHref } from './market-navigation';
 
 const boardLabel = (height: number | null) => {
   if (height == null) return '暂无数据';
@@ -27,7 +26,7 @@ const boardLabel = (height: number | null) => {
 
 export default function StrongFeedback() {
   const request = useMarketData<FeedbackBoard>('feedback', { days: 20 });
-  const [selected, setSelected] = useState('first'); const { date, scope } = useMarket(); const { user } = useAccount();
+  const [selected, setSelected] = useState('first'); const { date, marketLink } = useMarket(); const { user } = useAccount();
   const data = request.data?.date === date ? request.data : null;
   const group = data?.groups.find((g) => g.key === selected);
   const pct = (value: number | null) => (
@@ -151,7 +150,7 @@ export default function StrongFeedback() {
                       title: '操作',
                       key: 'actions',
                       width: 100,
-                      render: (_: unknown, r: FeedbackMember) => <Link href={marketHref('/analysis/chains', { date, scope }, { code: r.tsCode, view: 'trajectory' })}>多日轨迹</Link>,
+                      render: (_: unknown, r: FeedbackMember) => <Link href={marketLink('/analysis/chains', { code: r.tsCode, view: 'trajectory' })}>多日轨迹</Link>,
                     }] : []),
                   ]}
                 />

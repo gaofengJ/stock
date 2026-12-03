@@ -26,6 +26,7 @@ import { numberText, scaledNumber, beijingTime } from '@/utils/format';
 import { CollectedItem, WatchDraft } from './workspace-contract';
 import StockChart from '../strategy/StockChart';
 import { trendDefaults } from '../strategy/strategy-options';
+import ReviewMarketNavigation from './ReviewMarketNavigation';
 import CandidateEnvironment from '../strategy/CandidateEnvironment';
 import RiskInspect from '../basic/components/RiskInspect';
 import { RiskTags, SourceState, useWorkbench } from '../basic/components/workbench';
@@ -166,8 +167,14 @@ function Report({
     if (code) requestAnimationFrame(() => document.getElementById(`review-note-${code}`)?.focus());
   };
   const goToStep = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ block: 'start' });
-    document.getElementById(`${id}-title`)?.focus({ preventScroll: true });
+    if (id === 'review-candidates' && !picking) {
+      setPicking(true);
+      setRequested(true);
+    }
+    requestAnimationFrame(() => {
+      document.getElementById(id)?.scrollIntoView({ block: 'start' });
+      document.getElementById(`${id}-title`)?.focus({ preventScroll: true });
+    });
   };
   const candidatesTop = () => document.getElementById('review-candidates-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const riskLabel = (row: any) => {
@@ -192,6 +199,7 @@ function Report({
         '候选范围：全部策略默认参数，合并重复股票；总市值小于200亿元，默认按流通市值从小到大排列。',
       ],
       sections: [
+        ...(draft.marketJudgment?.trim() ? [{ title: '当日市场判断', paragraphs: [draft.marketJudgment] }] : []),
         {
           title: '观察名单',
           paragraphs: chosen.length ? [] : ['本次未选观察股票。'],
@@ -261,7 +269,7 @@ function Report({
       <>
         <div className="review-steps" aria-label={capture ? '辅助工具导航' : '复盘操作流程'}>
           {[
-            ['review-market', '看市场背景', '查看涨跌、均线与成交情况'],
+            ['review-market', '看市场，写判断', '核对成交、市场情绪和涨停表现'],
             ['review-candidates', '筛选观察股票', '看K线和风险资料，按需加入观察名单'],
             ['review-plan', '填写并预览计划', '记录下一交易日计划，预览复盘结果'],
           ].map(([id, title, description], i) => (
@@ -278,10 +286,15 @@ function Report({
           <div className="review-section-heading">
             <h2 id="review-market-title" tabIndex={-1} className="review-step-title">
               <span className="review-step-number">1</span>
-              看市场背景
+              看市场，写判断
             </h2>
           </div>
-          <CandidateEnvironment date={date} />
+          <CandidateEnvironment date={date} reviewLink={<ReviewMarketNavigation date={date} />} />
+          <label className="review-field" htmlFor="review-market-judgment">
+            <span>当日市场判断</span>
+            <Input.TextArea id="review-market-judgment" disabled={!ready} value={draft.marketJudgment || ''} onChange={(e) => update({ marketJudgment: e.target.value })} maxLength={2000} rows={2} placeholder="哪些方向值得跟踪？哪些数据支持你的判断？" />
+          </label>
+          <Button onClick={() => goToStep('review-candidates')}>继续筛选观察股票</Button>
         </section>
       </>
       )}
@@ -304,8 +317,8 @@ function Report({
         </section>
       )}
       <div className={`review-workspace${simple ? ' review-workspace-simple' : ''}`}>
-        <div className="review-candidate-disclosure">
-          <Button aria-controls="review-candidates" aria-expanded={picking} onClick={() => { setPicking(!picking); setRequested(true); }}>{simple ? '添加股票' : '筛选观察股票'}</Button>
+        <div className="review-candidate-disclosure" hidden={!simple && !picking}>
+          {simple && <Button aria-controls="review-candidates" aria-expanded={picking} onClick={() => { setPicking(!picking); setRequested(true); }}>添加股票</Button>}
           {picking && (
           <section id="review-candidates" className="review-candidates" aria-labelledby="review-candidates-title">
             <div className="review-section-heading">
@@ -436,7 +449,9 @@ function Report({
                 ]}
               />
             </div>
-            {simple && <Button onClick={finishPicking}>返回今日名单</Button>}
+            {simple ? <Button onClick={finishPicking}>返回今日名单</Button> : (
+              <Button onClick={() => { setPicking(false); goToStep('review-plan'); }}>继续填写计划</Button>
+            )}
           </section>
           )}
         </div>
@@ -448,7 +463,10 @@ function Report({
                   {!capture && <span className="review-step-number">3</span>}
                   {capture ? '观察股票与条件' : '填写并预览计划'}
                 </h2>
-                <span className="review-caption">{`${selected.length} 只`}</span>
+                <Space wrap>
+                  <span className="review-caption">{`${selected.length} 只`}</span>
+                  {!simple && !picking && <Button size="small" onClick={() => goToStep('review-candidates')}>调整观察名单</Button>}
+                </Space>
               </div>
             )}
           >
@@ -572,7 +590,7 @@ function Report({
             <Space>
               <Button onClick={() => setPreview(null)}>返回编辑</Button>
               <Button type="primary" onClick={download}>导出 Markdown</Button>
-              {capture && preview && <Button onClick={() => { capture(reviewMarkdown(preview)); setPreview(null); }}>带入今日私人复盘</Button>}
+              {capture && preview && <Button onClick={() => { capture(`# ${preview.title}\n\n${reviewMarkdown(preview)}`); setPreview(null); }}>带入今日私人复盘</Button>}
             </Space>
           </div>
         )}
