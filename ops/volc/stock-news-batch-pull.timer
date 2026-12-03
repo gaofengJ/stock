@@ -1,0 +1,10 @@
+[Unit]
+Description=Pull archived stock news batches every minute
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=45s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
