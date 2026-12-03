@@ -74,7 +74,10 @@ def discover(db, now):
             db.execute('INSERT OR IGNORE INTO batches(id,run,kind,created,digest) VALUES(?,?,?,?,?)',
                        (item['id'], run['id'], match[1], item['created_at'], item['digest']))
         db.commit()
-        if len(rows) < 100 or stamp(rows[-1]['created_at']).timestamp() < cutoff:
+        # GitHub's repository-wide listing is not strictly ordered by creation time.
+        # Only incremental scans stop early; reconciliation traverses every page.
+        if len(rows) < 100 or (not full_scan and
+                              max(stamp(x['created_at']).timestamp() for x in rows) < cutoff):
             break
         page += 1
     db.execute('UPDATE scan SET checked=?,full_scan=?', (now, now if full_scan else full))
