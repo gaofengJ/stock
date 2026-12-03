@@ -23,6 +23,7 @@ async function importBatch(q, batch) {
   if (!state?.enabled) throw Error('News source is disabled');
   const [watermark] = await q.query('SELECT MAX(generated_at) AS t FROM t_news_batch_receipt WHERE source=?', [source]);
   const historical = [state.last_success, watermark.t].some(t => t && new Date(t) > new Date(feed.generated_at));
+  let added = 0;
   for (const item of unique.values()) {
     let [row] = await q.query('SELECT id,title,body FROM t_news_item WHERE source=? AND dedupe_key=?',
       [source, item.key]);
@@ -30,6 +31,7 @@ async function importBatch(q, batch) {
       const inserted = await q.query(
         'INSERT INTO t_news_item(source,dedupe_key,kind,title,body,original_url,important,published_at,time_basis,created_at,updated_at) VALUES(?,?,?,?,?,?,0,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))',
         [source, item.key, item.kind, item.title, item.body, item.url, sqlDate(item.date), item.timeBasis]);
+      added += 1;
       row = { id: inserted.insertId, title: item.title, body: item.body };
     }
     const changed = row.title !== item.title || row.body !== item.body;
@@ -59,6 +61,10 @@ async function importBatch(q, batch) {
   if (actual !== keyHash) throw Error('Stored article identities differ from batch');
   await q.query('INSERT INTO t_news_batch_receipt(artifact_id,run_id,source,digest,generated_at,item_count,keys_hash) VALUES(?,?,?,?,?,?,?)',
     [artifact, batch.run, source, digest, generated, unique.size, keyHash]);
+  if (!historical && Date.now() - Date.parse(feed.generated_at) < 45 * 60 * 1000) {
+    await q.query("UPDATE t_news_source SET status='ok',last_attempt=UTC_TIMESTAMP(3),last_success=?,last_error='',last_added=?,consecutive_failures=0 WHERE source=? AND enabled=1 AND (last_success IS NULL OR last_success<=?)",
+      [generated, added, source, generated]);
+  }
   return { replay: false, keys: unique.size, keyHash };
 }
 
