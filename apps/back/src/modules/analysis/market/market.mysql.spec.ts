@@ -1,5 +1,7 @@
 /* eslint-disable no-await-in-loop, no-restricted-syntax -- 独立本机数据库的顺序集成测试。 */
 import 'reflect-metadata';
+import { ConfigService } from '@nestjs/config';
+import { MarketHeat1792843200000 } from '@/migrations/1792843200000-MarketHeat';
 import { createConnection, Connection } from 'mysql2/promise';
 import { DataSource } from 'typeorm';
 import { DailyEntity } from '@/modules/source/daily/daily.entity';
@@ -24,6 +26,9 @@ import { DataLockService } from '@/modules/admin/data-lock.service';
 import { AuthService } from '@/modules/auth/auth.service';
 import { InsightService } from '@/modules/strategy/insight.service';
 import { ThsHotEntity } from '@/modules/strategy/insight.entity';
+import * as pulseSource from './pulse-source';
+import { PulseService } from './pulse.service';
+import { PulseHistory } from './pulse-history';
 import {
   SectorEntity,
   SectorDailyEntity,
@@ -189,6 +194,8 @@ mysqlDescribe('市场分析迁移、发布及持久化续跑', () => {
     const q = db.createQueryRunner();
     try {
       await new Accounts1790467200000().up(q);
+      await new MarketHeat1792843200000().up(q);
+      await new MarketHeat1792843200000().up(q);
       // 真正执行建表路径，不依赖 synchronize 自动建立新增表。
       for (const table of [
         't_source_index_daily',
@@ -234,6 +241,7 @@ mysqlDescribe('市场分析迁移、发布及持久化续跑', () => {
     // Use explicit deleteAll: newer TypeORM rejects accidental empty criteria.
     for (const entity of entities) await db.manager.deleteAll(entity);
     await db.query('DELETE FROM t_admin_job');
+    await db.query('DELETE FROM t_market_heat');
     Object.values(source).forEach((fn) => fn.mockReset());
     remote.queryData.mockReset().mockImplementation(indexReply);
     source.calendar.mockResolvedValue(calendar);
@@ -252,6 +260,123 @@ mysqlDescribe('市场分析迁移、发布及持久化续跑', () => {
     });
     await db.manager.insert(DailyEntity, dailyRows(dates[0]));
     await db.manager.insert(LimitEntity, limitRows(dates[0]));
+  });
+
+  it('采集真实交易时段，按相邻交易日计算热股表现，缺失日不顺延', async () => {
+    const history = new PulseHistory(db, new ConfigService());
+    const sectors = new SectorService(
+      db,
+      remote as unknown as TushareService,
+      writes,
+      market,
+    );
+    const service = new PulseService(db, read, sectors, history);
+    const code = stocks[0].tsCode;
+    const hot = { code, name: code, pct: null, rank: 1 };
+    const sourceSpy = jest.spyOn(pulseSource, 'readHeat').mockResolvedValue({
+      feeds: [
+        { key: 'east', rows: [hot], at: '' },
+        { key: 'concept', rows: [hot], at: '' },
+      ],
+      failed: [],
+    });
+    const clock = jest.spyOn(Date, 'now');
+    try {
+      for (const stamp of [
+        '03-01T12:30',
+        '03-02T09:15',
+        '03-01T14:55',
+        '03-01T14:55',
+        '03-01T15:00',
+        '03-01T22:40',
+      ]) {
+        const now = new Date(`2024-${stamp}:00+08:00`);
+        clock.mockReturnValue(now.getTime());
+        await history.collect(now);
+      }
+      expect(sourceSpy).toHaveBeenCalledTimes(4);
+      expect(
+        await db.query('SELECT slot FROM t_market_heat ORDER BY slot'),
+      ).toEqual([{ slot: 895 }, { slot: 900 }, { slot: 1360 }]);
+      expect(await history.movements(dates[3], 900)).toEqual({
+        5: { east: [code] },
+      });
+      for (const tradeDate of [dates[3], dates[4], dates[5]]) {
+        await db.manager.insert(DailyEntity, dailyRows(tradeDate));
+        await db.manager.insert(SyncRunEntity, {
+          task: 'daily',
+          tradeDate,
+          status: 'success',
+        });
+      }
+      await db.manager.insert(SyncRunEntity, {
+        task: 'market',
+        tradeDate: dates[0],
+        status: 'success',
+      });
+      const board = await service.limits(
+        { ...new MarketQueryDto(), date: dates[0] },
+        false,
+      );
+      expect(board).toMatchObject({
+        ready: true,
+        items: [{ tsCode: code, limit: 'U' }],
+        sectorDate: null,
+      });
+      expect((await service.heat()).feeds[0].rows[0]).toMatchObject({
+        name: stocks[0].name,
+        pct: 10,
+      });
+      await db.query(
+        'UPDATE t_source_daily SET close=9,open=9,pct_chg=-10 WHERE trade_date=? AND ts_code=?',
+        [dates[4], stocks[1].tsCode],
+      );
+      await db.query(
+        'INSERT INTO t_source_ths_hot(trade_date,rank_time,data) VALUES(?,?,?)',
+        [
+          dates[3],
+          `${dates[3]} 22:40:00`,
+          JSON.stringify([{ code: stocks[1].tsCode, rank: 1 }]),
+        ],
+      );
+      await db.manager.insert(SyncRunEntity, {
+        task: 'ths-hot',
+        tradeDate: dates[3],
+        status: 'success',
+      });
+      expect((await history.trend(code))[3]).toMatchObject({
+        ranks: { east: 1 },
+        close: 11,
+      });
+      expect((await history.trend(stocks[2].tsCode))[3]).toMatchObject({
+        ranks: {},
+        close: 11,
+      });
+      const review = await history.review();
+      expect(review[3].outcomes[stocks[1].tsCode]).toEqual({
+        high: false,
+        pct: -10,
+        up: false,
+      });
+      expect(review[3]).toMatchObject({
+        date: dates[3],
+        next: dates[4],
+        slot: 1360,
+        outcomes: { [code]: { high: true, up: true, pct: 10 } },
+      });
+      await db.manager.insert(SyncDayPolicyEntity, {
+        tradeDate: dates[4],
+        reason: 'deleted',
+      });
+      const second = new PulseHistory(db, new ConfigService());
+      expect((await second.review())[3]).toMatchObject({
+        next: null,
+        outcomes: {},
+      });
+    } finally {
+      sourceSpy.mockRestore();
+      clock.mockRestore();
+    }
   });
 
   it('reads actual weekend popularity editions and excludes unsuccessful snapshots', async () => {

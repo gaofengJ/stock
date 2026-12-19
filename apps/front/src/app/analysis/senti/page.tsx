@@ -4,7 +4,7 @@ import {
   Card, Col, Row, Tabs,
 } from 'antd';
 import { useSearchParams } from 'next/navigation';
-import { useState } from 'react';
+import { updatePageQuery } from '@/utils/update-page-query';
 import '../../strategy/strategy.sass';
 import CChart from '@/components/CChart';
 import HelpTooltip from '@/components/HelpTooltip';
@@ -12,6 +12,7 @@ import { MarketSeries } from '@/api/market';
 import { quoteColors } from '@/colors';
 import { useAccount } from '@/auth/Boundary';
 import { allowedPath } from '@/auth/client';
+import HeatBoard from './HeatBoard';
 import { PopularityChanges } from '../../strategy/PopularityChanges';
 import { useMarket } from '../components/MarketContext';
 import { scopes } from '../components/market-display';
@@ -28,7 +29,9 @@ import {
 function SentimentPage() {
   const { date, scope, marketLink } = useMarket();
   const params = useSearchParams();
-  const [view, setView] = useState(params.get('view') === 'popularity' ? 'popularity' : 'sentiment');
+  const selected = params.get('view');
+  const view = selected === 'popularity' || selected === 'heat' ? selected : 'sentiment';
+  const setView = (value: string) => updatePageQuery({ view: value });
   const { user } = useAccount();
   const {
     data, loading, error, retry,
@@ -36,14 +39,15 @@ function SentimentPage() {
   const s = data?.snapshot;
   const bins = ['≤-9%', ...Array.from({ length: 8 }, (_, i) => `${i - 9}~${i - 8}%`), '-1~0%', '平盘', '0~1%', ...Array.from({ length: 8 }, (_, i) => `${i + 1}~${i + 2}%`), '≥9%'];
   return (
-    <MarketShell title="市场情绪" path="/analysis/senti" scopeFilter={view !== 'popularity'} dateFilter={view !== 'popularity'}>
-      <Tabs className="market-tabs" activeKey={view} onChange={setView} items={[{ key: 'sentiment', label: '情绪概览' }, { key: 'popularity', label: '全市场人气榜' }]} />
+    <MarketShell title="市场情绪" path="/analysis/senti" scopeFilter={view === 'sentiment'} dateFilter={view === 'sentiment'}>
+      <Tabs className="market-tabs" activeKey={view} onChange={setView} items={[{ key: 'sentiment', label: '情绪概览' }, { key: 'popularity', label: '全市场人气榜' }, { key: 'heat', label: '多平台人气' }]} />
+      {view === 'heat' && <HeatBoard />}
       {view === 'popularity' ? (
         <div id="popularity">
           <p className="market-note">同花顺全市场日终榜单，包含周末与节假日；按实际取得的榜单日期展示和比较。</p>
           <PopularityChanges calendarMode date={params.get('date') || ''} code={/^\d{6}\.(SH|SZ|BJ)$/.test(params.get('code') || '') ? params.get('code') : undefined} />
         </div>
-      ) : (
+      ) : view === 'sentiment' && (
         <>
           <DataState loading={loading} error={error} retry={retry} empty={!s}>
             {data && s && (
