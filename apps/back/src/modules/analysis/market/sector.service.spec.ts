@@ -236,7 +236,7 @@ describe('同花顺板块数据与口径', () => {
       writes as any,
       sync as any,
     );
-    return { service, manager, tx };
+    return { service, manager, tx, source };
   }
   test('成分只保留 A 股，北交所旧代码归一，不把新三板混入统计', async () => {
     const { service, manager } = setup(
@@ -330,6 +330,144 @@ describe('同花顺板块数据与口径', () => {
         '2026-10-01',
       ),
     ).rejects.toThrow('覆盖不足');
+    expect(manager.upsert).not.toHaveBeenCalled();
+  });
+  test('目录家数滞后时逐日复核，缺行情、成交量不足或超额过大时保留旧快照', async () => {
+    const codes = Array.from({ length: 33 }, (_, i) => `${600000 + i}.SH`);
+    const { service, manager } = setup(
+      ['ts_code', 'con_code', 'con_name', 'is_new'],
+      codes.map((code) => ['885663.TI', code, '股票', 'Y']),
+    );
+    const query = jest.fn();
+    const run = () =>
+      (service as any).members(
+        { ...manager, query },
+        { type: 'N', tsCode: '885663.TI', name: '证金持股', count: 184 },
+        '2026-12-19',
+      );
+    const day = { n: '33', total: '100000', volume: '100001' };
+    for (const rows of [
+      [day, day],
+      [day, day, { ...day, n: '32' }],
+      [day, day, { ...day, volume: '0' }],
+      [day, day, { ...day, volume: 'bad' }],
+      [day, day, { ...day, total: '99900' }],
+      [day, day, { ...day, total: '103000' }],
+    ]) {
+      query.mockResolvedValueOnce(rows);
+      await expect(run()).rejects.toThrow('覆盖不足');
+    }
+    expect(manager.upsert).not.toHaveBeenCalled();
+    query.mockResolvedValueOnce([day, day, { ...day, total: '101100' }]);
+    await run();
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining('LIMIT 3'), [
+      '2026-12-19',
+      '2026-12-19',
+      '885663.TI',
+      codes,
+    ]);
+    expect(manager.upsert).toHaveBeenCalledTimes(1);
+    expect(manager.upsert.mock.calls[0][1].members).toHaveLength(33);
+  });
+  test('覆盖不足的板块排到未采集板块之后，最终仍需通过校验才能完成', async () => {
+    jest.useFakeTimers();
+    try {
+      const list = Array.from({ length: 14 }, (_, i) => ({
+        tsCode: `${885001 + i}.TI`,
+        type: 'N',
+        name: String(i),
+        count: i === 0 ? 10 : 1,
+      }));
+      const saved = new Set<string>();
+      const manager = {
+        findBy: async () => list,
+        findOneBy: async () => ({ status: 'success' }),
+        find: async (entity: unknown) =>
+          entity === SectorMembersEntity
+            ? list.filter((s) => saved.has(s.tsCode))
+            : [],
+        query: async () => [],
+        upsert: async (_entity: unknown, row: { tsCode: string }) =>
+          saved.add(row.tsCode),
+      };
+      const source = {
+        queryData: async (_api: string, params: { ts_code: string }) => ({
+          code: 0,
+          data: {
+            fields: ['ts_code', 'con_code', 'con_name'],
+            items: [[params.ts_code, '600001.SH', '股票']],
+          },
+        }),
+      };
+      const service = new SectorService(
+        {} as any,
+        source as any,
+        { withLock: (fn: any) => fn(manager) } as any,
+        {} as any,
+      );
+      const tick = async () => {
+        const result = service.batch('2026-12-01', '2026-12-18');
+        await jest.advanceTimersByTimeAsync(5000);
+        return result;
+      };
+      expect(await tick()).toMatchObject({ remaining: 3, failures: [] });
+      expect(await tick()).toMatchObject({
+        remaining: 1,
+        failures: [expect.stringContaining('覆盖不足')],
+      });
+      expect(saved.size).toBe(13);
+      expect(saved.has(list[0].tsCode)).toBe(false);
+      list[0].count = 1;
+      expect(await tick()).toMatchObject({ remaining: 0, failures: [] });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+  test('仅为长期停更且源端末日吻合的财报概念保留历史成分', async () => {
+    const { service, manager, source } = setup(
+      ['ts_code', 'con_code', 'con_name'],
+      [],
+    );
+    const tsCode = '886109.TI';
+    const history = {
+      lastDay: '20261009',
+      sessions: '50',
+      latest: '2026-12-18',
+    };
+    const query = jest.fn().mockResolvedValue([history]);
+    const run = (name = '2026一季报预增') =>
+      (service as any).members(
+        { ...manager, query },
+        { tsCode, type: 'N', name, count: 101 },
+        '2026-12-19',
+      );
+    await expect(run('活跃概念')).rejects.toThrow('成分为空');
+    expect(query).not.toHaveBeenCalled();
+    for (const evidence of [
+      [],
+      [{ ...history, sessions: '19' }],
+      [{ ...history, latest: '2026-11-01' }],
+    ]) {
+      query.mockResolvedValueOnce(evidence);
+      await expect(run()).rejects.toThrow('成分为空');
+    }
+    const respond = (dates: string[]) =>
+      source.queryData
+        .mockResolvedValueOnce({
+          code: 0,
+          data: { fields: ['ts_code', 'con_code', 'con_name'], items: [] },
+        })
+        .mockResolvedValueOnce({
+          code: 0,
+          data: {
+            fields: ['ts_code', 'trade_date', 'vol'],
+            items: dates.map((d) => [tsCode, d, 10000]),
+          },
+        });
+    respond(['20261009', '20261218']);
+    await expect(run()).rejects.toThrow('成分为空');
+    respond(['20261009']);
+    await expect(run()).resolves.toBe(false);
     expect(manager.upsert).not.toHaveBeenCalled();
   });
   test('日线日期错位或数值非法时保留原行情', async () => {

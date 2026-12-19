@@ -27,11 +27,19 @@ import { competitionRanks, primarySector, sectorReturn } from './sector.utils';
 import { AsyncTtlCache } from '../async-ttl-cache';
 
 type SectorLink = { code: string; name: string; type: 'I' | 'N'; asOf: string };
+class MemberCoverageError extends Error {}
+
 @Injectable()
 export class SectorService {
   private readonly memberCache = new AsyncTtlCache(30000);
 
   private readonly boardCache = new AsyncTtlCache(30000);
+
+  private readonly deferredMembers = new Set<string>();
+
+  private readonly archivedMembers = new Set<string>();
+
+  private memberDay = '';
 
   constructor(
     private db: DataSource,
@@ -178,6 +186,48 @@ export class SectorService {
     });
   }
 
+  // 目录家数会滞后于调样。仅在所有成分都有行情，且最近三个已发布交易日
+  // 均可用个股成交量复核概念指数时，才允许采用低于目录覆盖线的名单。
+  private async confirmVolumes(
+    manager: EntityManager,
+    sector: SectorEntity,
+    asOf: string,
+    codes: string[],
+  ) {
+    if (sector.type !== 'N' || codes.length < 20) return false;
+    const days: { n: string; total: string; volume: string }[] =
+      await manager.query(
+        `SELECT COUNT(*) n, SUM(d.vol) total, b.data->>'$.vol' volume
+         FROM (SELECT trade_date FROM t_sync_run
+               WHERE task='market' AND status='success'
+                 AND trade_date BETWEEN DATE_SUB(?, INTERVAL 7 DAY) AND ?
+               ORDER BY trade_date DESC LIMIT 3) r
+         JOIN t_sync_run s ON s.trade_date=r.trade_date AND s.task='ths-daily' AND s.status='success'
+         JOIN t_source_ths_daily b ON b.trade_date=r.trade_date AND b.ts_code=?
+         JOIN t_source_daily d ON d.trade_date=r.trade_date AND d.ts_code IN (?)
+         LEFT JOIN t_sync_day_policy p ON p.trade_date=r.trade_date
+         WHERE p.trade_date IS NULL
+         GROUP BY r.trade_date, b.data->>'$.vol'`,
+        [asOf, asOf, sector.tsCode, codes],
+      );
+    return (
+      days.length === 3 &&
+      days.every(({ n, total, volume }) => {
+        const target = Number(volume);
+        const delta = Number(total) - target;
+        // 允许每只股票和指数各半手的舍入差。调样后的名单可多出至多 2% 成交量。
+        return (
+          Number(n) === codes.length &&
+          Number.isFinite(target) &&
+          target > 0 &&
+          Number(total) > 0 &&
+          delta >= -(codes.length + 1) / 2 &&
+          delta <= target * 0.02
+        );
+      })
+    );
+  }
+
   private async members(
     manager: EntityManager,
     sector: SectorEntity,
@@ -192,33 +242,90 @@ export class SectorService {
         15000,
       ),
       ['ts_code', 'con_code', 'con_name'],
+      true,
     );
+    if (!rows.length) {
+      if (await this.endedReportConcept(manager, sector, asOf)) return false;
+      throw new MemberCoverageError('成分为空，保留已有快照');
+    }
     const mapping = new Map(
       (await manager.find(BseMappingEntity)).map((r) => [r.oldCode, r.newCode]),
     );
     const map = new Map<string, { code: string; name: string }>();
-    rows
-      .filter((r) => r.isNew !== 'N')
-      .forEach((r) => {
-        if (
-          r.tsCode !== sector.tsCode ||
-          !/^\d{6}\.(SH|SZ|BJ|NQ)$/.test(r.conCode)
-        )
-          throw new Error('同花顺成分代码异常');
-        // 同花顺少量 A 股概念含新三板成分；平台只统计沪深北 A 股。
-        if (r.conCode.endsWith('.NQ')) return;
-        const code = mapping.get(r.conCode) || r.conCode;
-        map.set(code, { code, name: r.conName });
-      });
+    const active = rows.filter((r) => r.isNew !== 'N');
+    active.forEach((r) => {
+      if (
+        r.tsCode !== sector.tsCode ||
+        !/^\d{6}\.(SH|SZ|BJ|NQ)$/.test(r.conCode)
+      )
+        throw new Error('同花顺成分代码异常');
+      // 同花顺少量 A 股概念含新三板成分；平台只统计沪深北 A 股。
+      if (r.conCode.endsWith('.NQ')) return;
+      const code = mapping.get(r.conCode) || r.conCode;
+      map.set(code, { code, name: r.conName });
+    });
     if (
       !map.size ||
-      rows.filter((r) => r.isNew !== 'N').length < sector.count * 0.8
+      (new Set(active.map((r) => r.conCode)).size < sector.count * 0.8 &&
+        (active.length !== map.size ||
+          !(await this.confirmVolumes(manager, sector, asOf, [...map.keys()]))))
     )
-      throw new Error(`${sector.name}成分覆盖不足，保留已有快照`);
+      throw new MemberCoverageError('成分覆盖不足，保留已有快照');
     await manager.upsert(
       SectorMembersEntity,
       { asOf, tsCode: sector.tsCode, members: [...map.values()] },
       ['asOf', 'tsCode'],
+    );
+    return true;
+  }
+
+  // 财报期概念结束后，目录仍可能保留旧家数。核对历史成分、至少 20 个后续
+  // 已发布交易日和源端最后一根日线，不能因一次空响应就跳过活跃板块。
+  private async endedReportConcept(
+    manager: EntityManager,
+    sector: SectorEntity,
+    asOf: string,
+  ) {
+    if (
+      sector.type !== 'N' ||
+      !/^\d{4}(一季报|中报|三季报|年报)预增$/.test(sector.name)
+    )
+      return false;
+    const [evidence] = await manager.query(
+      `SELECT DATE_FORMAT(last_day.d,'%Y%m%d') lastDay, COUNT(*) sessions,
+              DATE_FORMAT(MAX(r.trade_date),'%Y-%m-%d') latest
+       FROM (SELECT MAX(trade_date) d FROM t_source_ths_daily WHERE ts_code=?) last_day
+       JOIN t_sync_run r ON r.trade_date > last_day.d AND r.trade_date <= ?
+         AND r.task='ths-daily' AND r.status='success'
+       WHERE EXISTS (SELECT 1 FROM t_source_ths_members WHERE ts_code=? AND as_of<?)
+       GROUP BY last_day.d`,
+      [sector.tsCode, asOf, sector.tsCode, asOf],
+    );
+    if (
+      !evidence ||
+      Number(evidence.sessions) < 20 ||
+      dayjs(asOf).diff(evidence.latest, 'day') > 7
+    )
+      return false;
+    const history = readSnapshot(
+      await this.source.queryData(
+        'ths_daily',
+        {
+          ts_code: sector.tsCode,
+          start_date: evidence.lastDay,
+          end_date: asOf.replace(/-/g, ''),
+        },
+        'ts_code,trade_date,vol',
+        3000,
+        15000,
+      ),
+      ['ts_code', 'trade_date', 'vol'],
+    );
+    return (
+      history.length === 1 &&
+      history[0].tsCode === sector.tsCode &&
+      history[0].tradeDate === evidence.lastDay &&
+      Number(history[0].vol) > 0
     );
   }
 
@@ -241,12 +348,27 @@ export class SectorService {
             })
           ).map((s) => s.tsCode),
         );
-        const due = sectors
-          .filter((s) => !snapshots.has(s.tsCode))
+        if (this.memberDay !== asOf) {
+          this.memberDay = asOf;
+          this.deferredMembers.clear();
+          this.archivedMembers.clear();
+        }
+        const missing = sectors
+          .filter(
+            (s) =>
+              !snapshots.has(s.tsCode) && !this.archivedMembers.has(s.tsCode),
+          )
           .sort(
             (a, b) =>
               a.type.localeCompare(b.type) || a.tsCode.localeCompare(b.tsCode),
           );
+        // 先处理尚未尝试的板块。最后单独重试覆盖不足的名单，仍受原重试上限约束。
+        const fresh = missing.filter(
+          (s) => !this.deferredMembers.has(s.tsCode),
+        );
+        const due = fresh.concat(
+          missing.filter((s) => this.deferredMembers.has(s.tsCode)),
+        );
         const completed: string[] = [];
         const failures: string[] = [];
         // 最新日先发布。成分按真实采集日留快照，不伪造两年前的成分。
@@ -265,11 +387,17 @@ export class SectorService {
               setTimeout(resolve, 350);
             });
             try {
-              await this.members(manager, sector, asOf);
-              snapshots.add(sector.tsCode);
+              if (await this.members(manager, sector, asOf))
+                snapshots.add(sector.tsCode);
+              else this.archivedMembers.add(sector.tsCode);
+              this.deferredMembers.delete(sector.tsCode);
             } catch (e) {
-              failures.push(`${sector.name}: ${e.message}`);
-              if (permanentSyncError(e)) break;
+              if (e instanceof MemberCoverageError && fresh.length > 12) {
+                this.deferredMembers.add(sector.tsCode);
+              } else {
+                failures.push(`${sector.name}: ${e.message}`);
+                if (permanentSyncError(e)) break;
+              }
             }
           }
           for (const row of pending.slice(1, due.length ? 3 : 6)) {
@@ -278,14 +406,29 @@ export class SectorService {
           }
         }
         const memberRemaining = sectors.filter(
-          (s) => !snapshots.has(s.tsCode),
+          (s) =>
+            !snapshots.has(s.tsCode) && !this.archivedMembers.has(s.tsCode),
         ).length;
         const daysRemaining = pending.length - completed.length;
+        const active = sectors.length - this.archivedMembers.size;
+        const stage = [
+          `成分 ${active - memberRemaining}／${active} 个板块`,
+          `日线待补 ${daysRemaining} 个交易日`,
+        ];
+        if (this.deferredMembers.size)
+          stage.push(`${this.deferredMembers.size} 个板块待复核`);
+        if (this.archivedMembers.size)
+          stage.push(
+            `保留历史成分：${sectors
+              .filter((s) => this.archivedMembers.has(s.tsCode))
+              .map((s) => s.name)
+              .join('、')}`,
+          );
         return {
           completed,
           failures,
           remaining: daysRemaining + memberRemaining,
-          stage: `成分 ${snapshots.size}／${sectors.length} 个板块，日线待补 ${daysRemaining} 个交易日`,
+          stage: stage.join('，').slice(0, 255),
           protectedDates: [] as string[],
           calendarReady: true,
         };
