@@ -47,8 +47,13 @@ type Bar = Pick<
   | 'downLimit'
   | 'pctChg'
 >;
+type MarketPoint = TrendPoint & {
+  snapshotClose: number;
+  rawClose: number;
+  continuous: boolean;
+};
 type DailyFrame = {
-  points: Map<string, TrendPoint>;
+  points: Map<string, MarketPoint>;
   bars: Map<string, Bar>;
   streaks: Map<string, number>;
   market: MarketDay;
@@ -68,7 +73,7 @@ function marketFrame(
   previous: DailyFrame[],
 ) {
   const raw = new Map<string, Bar>();
-  const points = new Map<string, TrendPoint>();
+  const points = new Map<string, MarketPoint>();
   const streaks = new Map<string, number>();
   const market: MarketDay = {
     index,
@@ -129,8 +134,11 @@ function marketFrame(
       const factor = sameBasis
         ? priorPoint.close / +priorBar.close
         : close / +bar.close;
-      const point: TrendPoint = {
+      const point: MarketPoint = {
         date: day,
+        snapshotClose: close,
+        rawClose: +bar.close,
+        continuous: !!sameBasis,
         open: +bar.open * factor,
         close: +bar.close * factor,
         high: +bar.high * factor,
@@ -143,15 +151,29 @@ function marketFrame(
       points.set(code, point);
       if (valid && recent.length === 9) {
         const window = [...recent.map((r) => lookup(r, code)), point];
-        if (window.every(Boolean)) {
-          const normalized = window.some((p) => p!.basis && p!.basis !== code)
-            ? normalizeTrendSeries(window, code, 10)
-            : window;
-          if (normalized) {
+        if (window.every((p): p is MarketPoint => !!p)) {
+          // Anchor each uninterrupted stretch at its last published close.
+          // This keeps equal prices equal despite rounding and makes the
+          // ten-day comparison independent of the strategy's warm-up.
+          let multiplier = 1;
+          const prices = new Array<number>(10);
+          for (let i = 9; i >= 0; i -= 1) {
+            const p = window[i];
+            if (i === 9 || !window[i + 1].continuous)
+              multiplier = p.snapshotClose / p.rawClose;
+            prices[i] = p.rawClose * multiplier;
+          }
+          const closes = window.some((p) => p.basis && p.basis !== code)
+            ? normalizeTrendSeries(
+                window.map((p, i) => ({ ...p, close: prices[i] })),
+                code,
+                10,
+              )?.map((p) => p!.close)
+            : prices;
+          if (closes) {
             market.total += 1;
-            const average =
-              normalized.reduce((sum, p) => sum + p!.close, 0) / 10;
-            if (normalized[9]!.close > average * (1 + 1e-10)) market.above += 1;
+            const average = closes.reduce((sum, price) => sum + price, 0) / 10;
+            if (closes[9] > average * (1 + 1e-10)) market.above += 1;
           }
         }
       }
