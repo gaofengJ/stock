@@ -18,6 +18,7 @@ import { Throttle } from '@nestjs/throttler';
 import { Bypass } from '@/decorators/bypass.decorator';
 import { SignedIn } from '../auth/permissions';
 import { AuthRequest } from '../auth/auth.service';
+import { ReviewDateDto } from './review.dto';
 import { NotebookService } from './notebook.service';
 import {
   NotebookDatesDto,
@@ -42,6 +43,12 @@ export class NotebookController {
     if (!req.authUser?.roles.some((r) => r.code === 'admin'))
       throw new ForbiddenException('仅管理员可使用私人复盘记录');
     return req.authUser.id;
+  }
+
+  @Get('observations')
+  @Header('Cache-Control', 'no-store')
+  observations(@Req() req: AuthRequest, @Query() query: ReviewDateDto) {
+    return this.service.observations(this.owner(req), query.date);
   }
 
   @Get('dates')

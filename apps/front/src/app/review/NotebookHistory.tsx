@@ -7,6 +7,8 @@ import {
 import Link from 'next/link';
 import SelectField from '@/components/SelectField';
 import request from '@/api/request';
+import { StockLink } from '@/components/StockActions';
+import { changeClass, numberText } from '@/utils/format';
 import { errorMessage } from '@/api/errors';
 import { legacyDraft } from './review-draft';
 import { internalText, NotebookContent } from './notebook-model';
@@ -126,18 +128,43 @@ export default function NotebookHistory({ snapshot, allDates }: {
   );
 }
 
+interface Observation {
+  tsCode: string; close: number; pct: number | null; priorHigh: number | null; volumeRatio: number | null;
+}
+
 export function PreviousObservations({
-  previous, draft, verification, onVerify, onCopy, ineligible,
+  date, previous, draft, verification, onVerify, onCopy, ineligible,
 }: {
-  previous: NotebookSnapshot['previous']; draft: WatchDraft; verification: string;
+  date: string; previous: NotebookSnapshot['previous']; draft: WatchDraft; verification: string;
   onVerify: (value: string) => void; onCopy: (value: WatchDraft) => void; ineligible: (code: string) => string;
 }) {
   const last = previous?.content.workspace?.draft || legacyDraft(previous?.content.private.toolEvidence);
   const picks = last.selected;
+  const [quotes, setQuotes] = useState<Map<string, Observation>>();
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const sourceDate = previous?.date;
+  const revision = previous?.revision;
+  useEffect(() => {
+    if (!picks.length || !sourceDate) return undefined;
+    const controller = new AbortController();
+    setQuotes(undefined); setFailed(false);
+    request.get<{ date: string; sourceDate: string; revision: number; items: Observation[] }>('/review/notebook/observations', {
+      params: { date }, signal: controller.signal, autoShowError: false,
+    }).then(({ data }) => {
+      if (controller.signal.aborted) return;
+      if (data.date !== date || data.sourceDate !== sourceDate || data.revision !== revision) throw Error('观察日期或版本已变更');
+      setQuotes(new Map(data.items.map((r) => [r.tsCode, r])));
+    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [date, picks.length, sourceDate, revision, attempt]);
   const prefix = (pick: WatchDraft['selected'][number]) => `${previous?.date} ${pick.name} ${pick.tsCode}：`;
   const lines = verification.split('\n');
   const results = ['触发', '未触发', '失效', '待核实'];
-  const structured = (line: string) => picks.some((pick) => results.some((value) => line === prefix(pick) + value));
+  const entries = new Set(picks.flatMap((pick) => results.map((value) => prefix(pick) + value)));
+  const structured = (line: string) => entries.has(line);
+  const checked = new Set(lines.filter(structured));
+  const reviewed = picks.filter((pick) => results.some((v) => v !== '待核实' && checked.has(prefix(pick) + v))).length;
   const carry = (rows: typeof picks) => {
     const next = { ...draft, selected: [...draft.selected], notes: { ...draft.notes } };
     rows.forEach((pick) => {
@@ -149,29 +176,54 @@ export function PreviousObservations({
   };
   if (!previous && !verification) return null;
   return (
-    <section className="notebook-panel review-previous">
-      <h3>{previous ? `上次观察 ${previous.date}` : '上次观察'}</h3>
+    <section id="desk-last" className="notebook-panel review-previous">
+      <div className="desk-row">
+        <h3>{previous ? `上次观察 ${previous.date}` : '上次观察'}</h3>
+        {!!picks.length && <span role="status">{`已核对 ${reviewed} / ${picks.length}`}</span>}
+      </div>
+      {failed && <Alert type="warning" message="核对行情暂缺，原观察条件已保留" action={<Button size="small" onClick={() => setAttempt(attempt + 1)}>重试</Button>} />}
       {previous?.content.private.marketJudgment && <p>{previous.content.private.marketJudgment}</p>}
       {picks.map((pick) => {
         const key = prefix(pick);
+        const quote = quotes?.get(pick.tsCode);
         const carried = draft.selected.some((item) => item.tsCode === pick.tsCode);
         const reason = carried ? '' : ineligible(pick.tsCode);
         return (
           <div className="notebook-previous-pick" key={pick.tsCode}>
-            <strong>{pick.name}</strong>
-            <span>{last.notes[pick.tsCode] || '上次未填写条件'}</span>
+            <div className="desk-row">
+              <StockLink code={pick.tsCode} name={pick.name} date={date} showCollect={false} navigation={picks} />
+              <Button size="small" disabled={carried || !!reason} aria-label={`沿用${pick.name}`} onClick={() => carry([pick])}>{carried ? '已在今日名单' : '继续观察'}</Button>
+            </div>
+            <p>{last.notes[pick.tsCode] || '上次未填写条件'}</p>
+            {quote ? (
+              <div className="desk-links">
+                <span className={changeClass(quote.pct)}>{`收盘 ${numberText(quote.close)}${quote.pct == null ? '' : `（${numberText(quote.pct, 2, true)}%）`}`}</span>
+                {quote.priorHigh != null && <span>{`前日最高 ${numberText(quote.priorHigh)}`}</span>}
+                {quote.volumeRatio != null && <span>{`前 5 日均量的 ${numberText(quote.volumeRatio)} 倍`}</span>}
+              </div>
+            ) : !failed && <small>{quotes ? '当日无有效行情' : '正在核对行情…'}</small>}
             {last.riskNotes[pick.tsCode] && <small>{`${previous?.date} 风险记录：${last.riskNotes[pick.tsCode]}`}</small>}
-            <SelectField label="验证结果">
-              <Select
-                aria-label={`${pick.name}上次观察验证`}
-                placeholder="验证结果"
-                options={results.map((value) => ({ value, label: value }))}
-                value={results.find((value) => lines.includes(key + value))}
-                onChange={(value) => onVerify([...lines.filter((line) => line && !results.some((v) => line === key + v)), key + value].join('\n'))}
-              />
-            </SelectField>
+            <div role="group" aria-label={`${pick.name}上次观察验证`} className="desk-verdict">
+              {results.map((value) => {
+                const selected = checked.has(key + value);
+                return (
+                  <Button
+                    key={value}
+                    size="small"
+                    aria-label={value}
+                    aria-pressed={selected}
+                    onClick={() => {
+                      const rest = lines.filter((line) => !results.some((v) => line === key + v));
+                      if (!selected) onVerify([...(verification ? rest : []), key + value].join('\n'));
+                      else onVerify(rest.join('\n'));
+                    }}
+                  >
+                    {value}
+                  </Button>
+                );
+              })}
+            </div>
             {reason && <small>{reason}</small>}
-            <Button disabled={carried || !!reason} aria-label={`沿用${pick.name}`} onClick={() => carry([pick])}>{carried ? '已在今日名单' : '沿用到今天'}</Button>
           </div>
         );
       })}

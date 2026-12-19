@@ -32,7 +32,7 @@ import RiskInspect from '../basic/components/RiskInspect';
 import { RiskTags, SourceState, useWorkbench } from '../basic/components/workbench';
 import { currentReduction } from '../basic/components/risk-display';
 import Holdings from './Holdings';
-import Notebook from './Notebook';
+import Notebook, { DeskPanels } from './Notebook';
 import useReviewDraft from './useReviewDraft';
 import CandidateProfit, { useCandidateProfit } from '../strategy/CandidateProfit';
 import { selectWatchRows } from './watch-selection';
@@ -48,12 +48,14 @@ function updateReviewView(key: string, value: string) {
   window.history.replaceState(null, '', url);
 }
 function Report({
-  date, account, capture, generation = 0, refresh = 0, savedDraft, onDraft, items, onInclude, previous, simple = false,
-}: { date: string; account: number; generation?: number; refresh?: number; capture?: (text: string) => void; savedDraft?: WatchDraft; onDraft?: (draft: WatchDraft) => void; simple?: boolean; previous?: (ineligible: (code: string) => string) => ReactNode; items?: CollectedItem[]; onInclude?: (id: string, checked: boolean) => void }) {
-  const narrow = Grid.useBreakpoint().md === false;
+  date, account, capture, generation = 0, refresh = 0, savedDraft, onDraft, items, onInclude, previous, panels, simple = false,
+}: { date: string; account: number; generation?: number; refresh?: number; capture?: (text: string) => void; savedDraft?: WatchDraft; onDraft?: (draft: WatchDraft) => void; simple?: boolean; panels?: DeskPanels; previous?: (ineligible: (code: string) => string, carry: (value: WatchDraft) => void) => ReactNode; items?: CollectedItem[]; onInclude?: (id: string, checked: boolean) => void }) {
+  const screens = Grid.useBreakpoint();
+  const narrow = simple || screens.md === false;
   const [picking, setPicking] = useState(!simple);
   const firstAdded = useRef('');
   const [requested, setRequested] = useState(!simple);
+  const [removed, setRemoved] = useState<WatchDraft['selected'][number]>();
   const [editingCode, setEditingCode] = useState('');
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState('');
@@ -72,6 +74,7 @@ function Report({
   const [holdingsResult, setHoldingsResult] = useState<any>(null);
   const [exported, setExported] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [citeNotice, setCiteNotice] = useState('');
   const [preview, setPreview] = useState<ReviewDocument | null>(null);
   useEffect(() => {
     setScrollContainer(document.querySelector<HTMLElement>('.platform-content') || undefined);
@@ -86,7 +89,7 @@ function Report({
   } = useReviewDraft(account, date, generation, savedDraft, onDraft);
   const interacted = useRef(false);
   const update: typeof updateDraft = (patch) => { interacted.current = true; updateDraft(patch); };
-  const needsCandidates = requested || draft.selected.length > 0 || !!previous || !!items?.some((item) => item.kind === 'stock');
+  const needsCandidates = requested || draft.selected.length > 0 || !!panels?.hasPicks || !!items?.some((item) => item.kind === 'stock');
   const risk = useWorkbench('risk', { date }, !!data);
   useEffect(() => {
     if (!needsCandidates) return undefined;
@@ -121,7 +124,7 @@ function Report({
   };
   const closeStock = () => {
     const index = ordered.findIndex((row) => row.tsCode === stock?.tsCode);
-    if (index >= 0) {
+    if (picking && index >= 0) {
       setPage(Math.floor(index / pageSize) + 1);
       const code = stock.tsCode;
       requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector(`[data-row-key="${code}"]`)?.scrollIntoView({ block: 'nearest' })));
@@ -142,7 +145,10 @@ function Report({
   };
   const selectionReason = (row: any) => (selected.includes(row.tsCode) ? '' : admissionReason(row));
   const reasonForCode = (code: string) => admissionReason(rows.find((row) => row.tsCode === code));
-  const remove = (code: string) => update({ selected: draft.selected.filter((r) => r.tsCode !== code) });
+  const remove = (code: string) => {
+    setRemoved(draft.selected.find((r) => r.tsCode === code));
+    update({ selected: draft.selected.filter((r) => r.tsCode !== code) });
+  };
   const toggle = (row: any) => {
     if (selectionReason(row)) return;
     const adding = !selected.includes(row.tsCode);
@@ -164,7 +170,13 @@ function Report({
     setPicking(false);
     const code = selected.includes(firstAdded.current) ? firstAdded.current : selected[0];
     firstAdded.current = '';
-    if (code) requestAnimationFrame(() => document.getElementById(`review-note-${code}`)?.focus());
+    if (code) {
+      requestAnimationFrame(() => {
+        const note = document.getElementById(`review-note-${code}`);
+        note?.focus({ preventScroll: true });
+        note?.closest('.review-pick')?.scrollIntoView({ block: 'nearest' });
+      });
+    }
   };
   const goToStep = (id: string) => {
     if (id === 'review-candidates' && !picking) {
@@ -184,7 +196,7 @@ function Report({
     return '风险资料待核验';
   };
   const candidateRecord = [`研究日期：${date}`, ...chosen.map(({ name, tsCode, row }) => `${name} ${tsCode}\n策略：${row?.strategies?.map((v: any) => v.label).join('、') || '待确认'}\n观察与触发：${draft.notes[tsCode] || '未填写'}\n风险核验：${draft.riskNotes[tsCode] || '未记录'}；${riskLabel(row)}`), ...(!chosen.length ? ['当前未选观察股票。'] : []), ...([draft.focus, draft.exit, draft.reason].some(Boolean) ? [`此前浏览器计划（供核对）：\n${[draft.focus, draft.exit, draft.reason].filter(Boolean).join('\n')}`] : [])].join('\n\n');
-  useEffect(() => { if (capture && ready && data && (interacted.current || draft.selected.length)) capture(candidateRecord); }, [capture, ready, candidateRecord, data, draft.selected.length]);
+  useEffect(() => { if (capture && ready && data && interacted.current) capture(candidateRecord); }, [capture, ready, candidateRecord, data]);
   let sortCaption = '当前使用候选原始顺序';
   if (sortOrder === 'ascend') sortCaption = '当前按流通市值从小到大排列';
   if (sortOrder === 'descend') sortCaption = '当前按流通市值从大到小排列';
@@ -289,7 +301,19 @@ function Report({
               看市场，写判断
             </h2>
           </div>
-          <CandidateEnvironment date={date} reviewLink={<ReviewMarketNavigation date={date} />} />
+          <CandidateEnvironment
+            date={date}
+            reviewLink={<ReviewMarketNavigation date={date} />}
+            onCite={ready ? (fact) => {
+              const prior = draft.marketJudgment || '';
+              const text = [prior, fact].filter(Boolean).join('\n');
+              if (prior.split('\n').includes(fact)) setCiteNotice('这条数据已在笔记中');
+              else if (text.length > 2000) setCiteNotice('加上这条数据将超过 2000 字，请先精简笔记');
+              else { update({ marketJudgment: text }); setCiteNotice('已写入当日市场判断'); }
+              document.getElementById('review-market-judgment')?.focus();
+            } : undefined}
+          />
+          {citeNotice && <span role="status" className="review-caption">{citeNotice}</span>}
           <label className="review-field" htmlFor="review-market-judgment">
             <span>当日市场判断</span>
             <Input.TextArea id="review-market-judgment" disabled={!ready} value={draft.marketJudgment || ''} onChange={(e) => update({ marketJudgment: e.target.value })} maxLength={2000} rows={2} placeholder="哪些方向值得跟踪？哪些数据支持你的判断？" />
@@ -298,27 +322,29 @@ function Report({
         </section>
       </>
       )}
-      {error && !picking && needsCandidates && <Alert type="warning" message={error} action={<Button onClick={() => setAttempt((v) => v + 1)}>重试资格核对</Button>} />}
-      {previous?.(reasonForCode)}
-      {!!items?.some((item) => item.kind === 'stock' && item.code && !selected.includes(item.code)) && (
-        <section className="notebook-panel" aria-label="待核验股票线索">
-          <h3>待核验股票线索</h3>
-          {items.filter((item) => item.kind === 'stock' && item.code && !selected.includes(item.code)).map((item) => {
-            const row = rows.find((entry) => entry.tsCode === item.code);
-            const reason = admissionReason(row);
-            return (
-              <Space key={item.id} wrap>
-                <a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
-                <Button disabled={!!reason} aria-label={`将${item.name || item.code}加入观察`} onClick={() => toggle(row)}>加入观察</Button>
-                {reason && <span>{reason}</span>}
-              </Space>
-            );
-          })}
-        </section>
-      )}
-      <div className={`review-workspace${simple ? ' review-workspace-simple' : ''}`}>
+      <div className={simple ? 'review-desk' : 'review-workspace'}>
         <div className="review-candidate-disclosure" hidden={!simple && !picking}>
-          {simple && <Button aria-controls="review-candidates" aria-expanded={picking} onClick={() => { setPicking(!picking); setRequested(true); }}>添加股票</Button>}
+          {panels?.market}
+          {simple && (
+            <div className="desk-row desk-picker" id="desk-picker">
+              <div className="desk-links">
+                <h2>策略选股</h2>
+                {!!data && !loading && !error && <span>{`${eligible.length} 只可选`}</span>}
+                {!!selected.length && <span>{`已观察 ${selected.length} 只`}</span>}
+              </div>
+              <Button
+                type={picking ? 'default' : 'primary'}
+                aria-controls="review-candidates"
+                aria-expanded={picking}
+                onClick={() => {
+                  if (picking) finishPicking();
+                  else { setPicking(true); setRequested(true); requestAnimationFrame(candidatesTop); }
+                }}
+              >
+                {picking ? '收起候选' : '添加股票'}
+              </Button>
+            </div>
+          )}
           {picking && (
           <section id="review-candidates" className="review-candidates" aria-labelledby="review-candidates-title">
             <div className="review-section-heading">
@@ -353,6 +379,7 @@ function Report({
               <Button disabled={filter === 'within' && strategy === 'all' && !keyword} onClick={() => { setFilter('within'); setStrategy('all'); setKeyword(''); }}>重置筛选</Button>
             </div>
             <div className="review-selection" role="status">
+              {simple && <Button size="small" onClick={() => setSortOrder(sortOrder === 'ascend' ? 'descend' : 'ascend')}>{sortOrder === 'ascend' ? '流通市值 ↑' : '流通市值 ↓'}</Button>}
               <span>{`已加入观察 ${selected.length} 只，翻页和筛选不影响名单`}</span>
               {simple && <Button size="small" onClick={finishPicking}>完成选股</Button>}
             </div>
@@ -391,8 +418,13 @@ function Report({
                   render: (_, r: any) => (
                     <div className="review-mobile-stock">
                       <StockLink showCollect={false} code={r.tsCode} name={r.name} date={date} onChart={(list) => openStock(r, list)} />
-                      <small>{r.tsCode}</small>
-                      <span>{r.strategies.map((item: any) => item.label).join('、')}</span>
+                      <div className="desk-row">
+                        <small>{r.tsCode}</small>
+                        <span>{`收盘 ${numberText(r.close)} 元`}</span>
+                        <Button size="small" onClick={() => openStock(r)}>看 K 线</Button>
+                      </div>
+                      <span>{`流通 ${scaledNumber(r.circMv, 10000)} 亿`}</span>
+                      <span className="desk-strategy">{r.strategies.map((item: any) => item.label).join('、')}</span>
                       <span>{riskLabel(r)}</span>
                       <details>
                         <summary>行情与风险资料</summary>
@@ -455,127 +487,151 @@ function Report({
           </section>
           )}
         </div>
-        <section hidden={simple && picking} className="review-plan" id="review-plan" aria-labelledby="review-plan-title">
-          <Card
-            title={(
-              <div className="review-plan-title">
-                <h2 id="review-plan-title" tabIndex={-1} className="review-step-title">
-                  {!capture && <span className="review-step-number">3</span>}
-                  {capture ? '观察股票与条件' : '填写并预览计划'}
-                </h2>
-                <Space wrap>
-                  <span className="review-caption">{`${selected.length} 只`}</span>
-                  {!simple && !picking && <Button size="small" onClick={() => goToStep('review-candidates')}>调整观察名单</Button>}
+        <div className={simple ? 'desk-notes' : 'review-plan-column'}>
+          {panels?.judgement}
+          {error && !picking && needsCandidates && <Alert type="warning" message={error} action={<Button onClick={() => setAttempt((v) => v + 1)}>重试资格核对</Button>} />}
+          {previous?.(reasonForCode, update)}
+          {!!items?.some((item) => item.kind === 'stock' && item.code && !selected.includes(item.code)) && (
+          <section className="notebook-panel" aria-label="待核验股票线索">
+            <h3>待核验股票线索</h3>
+            {items.filter((item) => item.kind === 'stock' && item.code && !selected.includes(item.code)).map((item) => {
+              const row = rows.find((entry) => entry.tsCode === item.code);
+              const reason = admissionReason(row);
+              return (
+                <Space key={item.id} wrap>
+                  <a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
+                  <Button disabled={!!reason} aria-label={`将${item.name || item.code}加入观察`} onClick={() => toggle(row)}>加入观察</Button>
+                  {reason && <span>{reason}</span>}
                 </Space>
-              </div>
-            )}
-          >
-            <div className="review-plan-content">
-              <p className="review-caption">为选中的股票记录观察条件和风险核验结论。</p>
-              {!chosen.length && (
-              <div className="review-empty">
-                还没有选观察股票。
-                <br />
-                在候选表勾选股票后，会在这里出现；也可以保持空名单。
-              </div>
-              )}
-              <div className="review-picks" data-count={chosen.length}>
-                {chosen.map(({ name, tsCode, row }) => (
-                  <div key={tsCode} className="review-pick">
-                    <div className="review-pick-summary">
-                      <div className="review-pick-heading">
-                        <StockLink showCollect={false} code={tsCode} name={row?.name || name} date={date} navigation={chosen.map((pick) => pick.row || pick)} onChart={row ? (list) => openStock(row, list) : undefined} />
-                        <Button size="small" aria-label={`将${name}移出观察名单`} onClick={() => remove(tsCode)}>移出</Button>
-                      </div>
-                      <span className="review-caption">{tsCode}</span>
-                      {stockSources.get(tsCode) && (
-                      <>
-                        <a href={stockSources.get(tsCode)!.url} target="_blank" rel="noreferrer">查看观察来源</a>
-                        {onInclude && <Checkbox checked={!!stockSources.get(tsCode)!.includeInArticle} onChange={(event) => onInclude(stockSources.get(tsCode)!.id, event.target.checked)}>将来源纳入图文</Checkbox>}
-                      </>
-                      )}
-                      <div className="review-stock-actions">
-                        <RiskInspect code={tsCode} name={name} date={date} />
-                      </div>
-                    </div>
-                    <div className="review-risk-state">
-                      <Tag color={row && blocked(row) ? 'red' : 'orange'}>{riskLabel(row)}</Tag>
-                    </div>
-                    <div className="review-pick-fields">
-                      <label className="review-field" htmlFor={`review-note-${tsCode}`}>
-                        <span>观察理由与触发条件</span>
-                        <Input.TextArea id={`review-note-${tsCode}`} aria-label={`${name}看图与计划`} disabled={!ready} value={draft.notes[tsCode] || ''} maxLength={2000} rows={3} placeholder="例如：观察回踩支撑后的走势；记录支撑位、观察条件及放弃条件" onChange={(e) => update({ notes: { ...draft.notes, [tsCode]: e.target.value } })} />
-                      </label>
-                      <label className="review-field" htmlFor={`review-risk-${tsCode}`}>
-                        <span>人工风险核验记录</span>
-                        <Input.TextArea id={`review-risk-${tsCode}`} aria-label={`${name}风险核验记录`} disabled={!ready} value={draft.riskNotes[tsCode] || ''} maxLength={2000} rows={3} placeholder="查看风险资料后，记录公告原文、核验结论与时间；缺失事项也请记录" onChange={(e) => update({ riskNotes: { ...draft.riskNotes, [tsCode]: e.target.value } })} />
-                      </label>
-                    </div>
-                    {draft.riskNotes[tsCode]?.trim() && <span className="review-caption">已填写人工记录，系统风险资料状态仍单独显示。</span>}
-                  </div>
-                ))}
-              </div>
-              {capture && (draft.focus || draft.exit || draft.reason) && (
-              <Collapse items={[{
-                key: 'legacy-plan',
-                label: '此前保存在浏览器的计划',
-                children: (
-                  <div className="notebook-detail-fields">
-                    <p>旧内容保留供核对，可随候选研究带入当天私人笔记；后续条件写在对应股票的观察记录中。</p>
-                    <pre className="notebook-text">{[draft.focus, draft.exit, draft.reason].filter(Boolean).join('\n\n')}</pre>
-                  </div>
-                ),
-              }]}
-              />
-              )}
-              {!capture && (
-              <>
-                <Collapse
-                  className="review-details"
-                  items={[{
-                    key: 'holdings',
-                    label: '分析已有持仓（可选）',
-                    forceRender: true,
-                    children: <Holdings date={date} candidates={chosen.map((r) => `${r.name} ${r.tsCode}`)} onResult={setHoldingsResult} />,
-                  }]}
-                />
-                <div className="review-day-plan">
-                  <h3>下一交易日计划</h3>
-                  <div className="review-day-fields">
-                    <label className="review-field" htmlFor="review-focus">
-                      <span>下一交易日重点观察</span>
-                      <Input.TextArea id="review-focus" aria-label="下一交易日重点观察" disabled={!ready} value={draft.focus} onChange={(e) => update({ focus: e.target.value })} maxLength={2000} rows={3} placeholder="例如：关注哪些方向、市场量能和候选走势" />
-                    </label>
-                    <label className="review-field" htmlFor="review-exit">
-                      <span>放弃或退出条件</span>
-                      <Input.TextArea id="review-exit" aria-label="放弃或退出条件" disabled={!ready} value={draft.exit} onChange={(e) => update({ exit: e.target.value })} maxLength={2000} rows={3} placeholder="例如：走势未兑现、出现新风险时如何处理" />
-                    </label>
-                    <label className="review-field" htmlFor="review-reason">
-                      <span>新机会与持仓比较（可选）</span>
-                      <Input.TextArea id="review-reason" aria-label="新机会理由" disabled={!ready} value={draft.reason} onChange={(e) => update({ reason: e.target.value })} maxLength={2000} rows={3} placeholder="比较走势、风险和原持仓理由，记录是否调整观察计划" />
-                    </label>
-                  </div>
+              );
+            })}
+          </section>
+          )}
+          <section className="review-plan" id="review-plan" aria-labelledby="review-plan-title">
+            <Card
+              title={(
+                <div className="review-plan-title">
+                  <h2 id="review-plan-title" tabIndex={-1} className="review-step-title">
+                    {!capture && <span className="review-step-number">3</span>}
+                    {capture ? '观察股票与条件' : '填写并预览计划'}
+                  </h2>
+                  <Space wrap>
+                    <span className="review-caption">{`${selected.length} 只`}</span>
+                    {!simple && !picking && <Button size="small" onClick={() => goToStep('review-candidates')}>调整观察名单</Button>}
+                  </Space>
                 </div>
-              </>
-              )}
-            </div>
-            <div className="review-plan-footer">
-              {(!capture || (!onDraft && !interacted.current && draft.selected.length > 0)) && (
-              <div className="review-plan-actions">
-                {capture ? (!onDraft && !interacted.current && draft.selected.length > 0 && <Button disabled={!ready} onClick={() => capture(candidateRecord)}>带入此前浏览器记录</Button>) : (
-                  <>
-                    <Button type="primary" disabled={!ready} onClick={openPreview}>预览复盘与计划</Button>
-                    <span className="review-caption">预览中可导出 Markdown 文件</span>
-                  </>
+            )}
+            >
+              <div className="review-plan-content">
+                {!simple && <p className="review-caption">为选中的股票记录观察条件和风险核验结论。</p>}
+                {!chosen.length && (
+                <div className="review-empty">
+                  {simple ? <Button type="link" onClick={() => goToStep('review-candidates')}>从策略候选中选择</Button> : '在候选表勾选股票后，会在这里出现。'}
+                  也可以保持空名单。
+                </div>
+                )}
+                {removed && !selected.includes(removed.tsCode) && !reasonForCode(removed.tsCode) && (
+                <Button size="small" onClick={() => { update({ selected: [...draft.selected, removed] }); setRemoved(undefined); }}>{`撤销移出${removed.name}`}</Button>
+                )}
+                <div className="review-picks" data-count={chosen.length}>
+                  {chosen.map(({ name, tsCode, row }) => (
+                    <div key={tsCode} className="review-pick">
+                      <div className="review-pick-summary">
+                        <div className="review-pick-heading">
+                          <StockLink showCollect={false} code={tsCode} name={row?.name || name} date={date} navigation={chosen.map((pick) => pick.row || pick)} onChart={row ? (list) => openStock(row, list) : undefined} />
+                          <Button size="small" aria-label={`将${name}移出观察名单`} onClick={() => remove(tsCode)}>移出</Button>
+                        </div>
+                        <span className="review-caption">{tsCode}</span>
+                        {stockSources.get(tsCode) && (
+                        <>
+                          <a href={stockSources.get(tsCode)!.url} target="_blank" rel="noreferrer">查看观察来源</a>
+                          {onInclude && <Checkbox checked={!!stockSources.get(tsCode)!.includeInArticle} onChange={(event) => onInclude(stockSources.get(tsCode)!.id, event.target.checked)}>将来源纳入图文</Checkbox>}
+                        </>
+                        )}
+                        <div className="review-stock-actions">
+                          <RiskInspect code={tsCode} name={name} date={date} />
+                        </div>
+                      </div>
+                      <div className="review-risk-state">
+                        <Tag color={row && blocked(row) ? 'red' : 'orange'}>{riskLabel(row)}</Tag>
+                      </div>
+                      <div className="review-pick-fields">
+                        <label className="review-field" htmlFor={`review-note-${tsCode}`}>
+                          <span>观察理由与触发条件</span>
+                          <Input.TextArea id={`review-note-${tsCode}`} aria-label={`${name}看图与计划`} disabled={!ready} value={draft.notes[tsCode] || ''} maxLength={2000} rows={3} placeholder="例如：观察回踩支撑后的走势；记录支撑位、观察条件及放弃条件" onChange={(e) => update({ notes: { ...draft.notes, [tsCode]: e.target.value } })} />
+                        </label>
+                        <label className="review-field" htmlFor={`review-risk-${tsCode}`}>
+                          <span>人工风险核验记录</span>
+                          <Input.TextArea id={`review-risk-${tsCode}`} aria-label={`${name}风险核验记录`} disabled={!ready} value={draft.riskNotes[tsCode] || ''} maxLength={2000} rows={3} placeholder="查看风险资料后，记录公告原文、核验结论与时间；缺失事项也请记录" onChange={(e) => update({ riskNotes: { ...draft.riskNotes, [tsCode]: e.target.value } })} />
+                        </label>
+                      </div>
+                      {draft.riskNotes[tsCode]?.trim() && <span className="review-caption">已填写人工记录，系统风险资料状态仍单独显示。</span>}
+                    </div>
+                  ))}
+                </div>
+                {capture && (draft.focus || draft.exit || draft.reason) && (
+                <Collapse items={[{
+                  key: 'legacy-plan',
+                  label: '此前保存在浏览器的计划',
+                  children: (
+                    <div className="notebook-detail-fields">
+                      <p>旧内容保留供核对，可随候选研究带入当天私人笔记；后续条件写在对应股票的观察记录中。</p>
+                      <pre className="notebook-text">{[draft.focus, draft.exit, draft.reason].filter(Boolean).join('\n\n')}</pre>
+                    </div>
+                  ),
+                }]}
+                />
+                )}
+                {!capture && (
+                <>
+                  <Collapse
+                    className="review-details"
+                    items={[{
+                      key: 'holdings',
+                      label: '分析已有持仓（可选）',
+                      forceRender: true,
+                      children: <Holdings date={date} candidates={chosen.map((r) => `${r.name} ${r.tsCode}`)} onResult={setHoldingsResult} />,
+                    }]}
+                  />
+                  <div className="review-day-plan">
+                    <h3>下一交易日计划</h3>
+                    <div className="review-day-fields">
+                      <label className="review-field" htmlFor="review-focus">
+                        <span>下一交易日重点观察</span>
+                        <Input.TextArea id="review-focus" aria-label="下一交易日重点观察" disabled={!ready} value={draft.focus} onChange={(e) => update({ focus: e.target.value })} maxLength={2000} rows={3} placeholder="例如：关注哪些方向、市场量能和候选走势" />
+                      </label>
+                      <label className="review-field" htmlFor="review-exit">
+                        <span>放弃或退出条件</span>
+                        <Input.TextArea id="review-exit" aria-label="放弃或退出条件" disabled={!ready} value={draft.exit} onChange={(e) => update({ exit: e.target.value })} maxLength={2000} rows={3} placeholder="例如：走势未兑现、出现新风险时如何处理" />
+                      </label>
+                      <label className="review-field" htmlFor="review-reason">
+                        <span>新机会与持仓比较（可选）</span>
+                        <Input.TextArea id="review-reason" aria-label="新机会理由" disabled={!ready} value={draft.reason} onChange={(e) => update({ reason: e.target.value })} maxLength={2000} rows={3} placeholder="比较走势、风险和原持仓理由，记录是否调整观察计划" />
+                      </label>
+                    </div>
+                  </div>
+                </>
                 )}
               </div>
-              )}
-              <p hidden={simple} role="status" className="review-caption">
-                {capture && interacted.current ? '选股与文字已带入本篇复盘，点击顶部“保存复盘”保存。' : status}
-              </p>
-            </div>
-          </Card>
-        </section>
+              <div className="review-plan-footer">
+                {(!capture || (!onDraft && !interacted.current && draft.selected.length > 0)) && (
+                <div className="review-plan-actions">
+                  {capture ? (!onDraft && !interacted.current && draft.selected.length > 0 && <Button disabled={!ready} onClick={() => capture(candidateRecord)}>带入此前浏览器记录</Button>) : (
+                    <>
+                      <Button type="primary" disabled={!ready} onClick={openPreview}>预览复盘与计划</Button>
+                      <span className="review-caption">预览中可导出 Markdown 文件</span>
+                    </>
+                  )}
+                </div>
+                )}
+                <p hidden={simple} role="status" className="review-caption">
+                  {capture && interacted.current ? '选股与文字已带入本篇复盘，点击顶部“保存复盘”保存。' : status}
+                </p>
+              </div>
+            </Card>
+          </section>
+          {panels?.summary}
+        </div>
       </div>
       <Modal
         title="复盘与计划预览"
@@ -693,7 +749,7 @@ export default function Page() {
   const admin = user?.roles.some((role) => role.code === 'admin') && !user.guest;
   const dateControl = (saved: Set<string>) => (
     <Space wrap>
-      <span>复盘交易日期</span>
+      {!admin && <span>复盘交易日期</span>}
       <DatePicker
         aria-label="复盘交易日期"
         value={date ? dayjs(date) : null}
@@ -706,8 +762,7 @@ export default function Page() {
   return (
     <Layout showAsideMenu={false} headerMenuActive={EHeaderMenuKey.review}>
       <main className="review-page rounded-[6px] bg-bg-white">
-        <h1 className="page-heading">每日复盘</h1>
-        <p className="review-intro">记录当日观察，结合市场数据整理图文复盘。</p>
+        {!admin && <h1 className="page-heading">每日复盘</h1>}
         {!(date && admin) && dateControl(new Set())}
         {fallback.error && <Alert type="error" message={fallback.error} action={<Button onClick={fallback.retry}>重试</Button>} />}
         {date && user && (admin
@@ -724,6 +779,7 @@ export default function Page() {
                   date={date}
                   account={user.id}
                   simple
+                  panels={tools.panels}
                   capture={tools.capture}
                   generation={tools.generation}
                   refresh={tools.refresh}

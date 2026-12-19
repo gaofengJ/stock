@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import { hydrateNotebookAssets } from './notebook-assets';
 import { parseNotebook } from './notebook.content';
+import { NotebookController } from './notebook.controller';
 import { NotebookService } from './notebook.service';
 import { fastifyApp } from '../../adapters/fastify.adapters';
 
@@ -308,5 +309,89 @@ describe('notebook history reset', () => {
       }),
     ).rejects.toThrow('已清空');
     expect(query).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('previous notebook observations', () => {
+  const date = '2026-10-23';
+  const previous = {
+    date: '2026-10-21',
+    revision: 4,
+    picks: JSON.stringify([{ tsCode: '600000.SH', name: '测试' }]),
+  };
+  const bars = ['23', '22', '21', '20', '19', '16'].map((d, i) => ({
+    tsCode: '600000.SH',
+    day: `2026-10-${d}`,
+    sessionIndex: i + 1,
+    high: '12.40',
+    close: '12.20',
+    pct: '-0.50',
+    volume: i ? '100' : '180',
+  }));
+  const service = (query: jest.Mock) =>
+    new NotebookService({ query } as any, { report: jest.fn() });
+  it('limits quotes to the signed-in admin and the last saved watch list', async () => {
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce([previous])
+      .mockResolvedValueOnce(bars);
+    const controller = new NotebookController(service(query));
+    expect(() =>
+      controller.observations({ authUser: { id: 9, roles: [] } } as any, {
+        date,
+      }),
+    ).toThrow('仅管理员');
+    expect(query).not.toHaveBeenCalled();
+    const result = await controller.observations(
+      { authUser: { id: 17, roles: [{ code: 'admin' }] } } as any,
+      { date },
+    );
+    expect(query.mock.calls.map(([, args]) => args)).toEqual([
+      [17, date],
+      [date, ['600000.SH']],
+    ]);
+    expect(result).toEqual({
+      date,
+      sourceDate: previous.date,
+      revision: 4,
+      items: [
+        {
+          tsCode: '600000.SH',
+          close: 12.2,
+          priorHigh: 12.4,
+          pct: -0.5,
+          volumeRatio: 1.8,
+        },
+      ],
+    });
+  });
+  it('returns no stale close and never fills an interrupted five-day window', async () => {
+    const read = (rows: typeof bars) =>
+      service(
+        jest
+          .fn()
+          .mockResolvedValueOnce([
+            {
+              ...previous,
+              picks: undefined,
+              legacyEvidence: '测试 600000.SH\n策略：历史条件',
+            },
+          ])
+          .mockResolvedValueOnce(rows),
+      ).observations(17, date);
+    expect((await read(bars.slice(1))).items).toEqual([]);
+    expect(
+      (await read(bars.filter((r) => r.sessionIndex !== 2))).items[0],
+    ).toMatchObject({ priorHigh: null, volumeRatio: null });
+    expect((await read(bars.slice(0, 3))).items[0]).toMatchObject({
+      priorHigh: 12.4,
+      volumeRatio: null,
+    });
+    expect((await read([{ ...bars[0], volume: '0' }])).items).toEqual([]);
+  });
+  it('skips reading market data when there are no previous picks', async () => {
+    const query = jest.fn().mockResolvedValue([]);
+    expect((await service(query).observations(17, date)).items).toEqual([]);
+    expect(query).toHaveBeenCalledTimes(1);
   });
 });
