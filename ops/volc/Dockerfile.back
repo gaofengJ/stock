@@ -1,4 +1,8 @@
 ARG NODE_IMAGE=node:24.21.0-bookworm-slim
+FROM python:3.13-slim-bookworm AS backtest-dependencies
+COPY apps/back/rqalpha-worker/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
+
 FROM ${NODE_IMAGE} AS builder
 
 RUN npm install -g pnpm@9.15.9
@@ -26,6 +30,13 @@ RUN pnpm install --filter back --prod --frozen-lockfile --ignore-scripts
 
 # 运行镜像只复制实际依赖，不携带 pnpm、安装缓存和构建工具。
 FROM ${NODE_IMAGE} AS production
+RUN apt-get update && apt-get install -y --no-install-recommends libexpat1 libsqlite3-0 libffi8 libgomp1 libbz2-1.0 liblzma5 libssl3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=backtest-dependencies /usr/local/lib/python3.13 /usr/local/lib/python3.13
+COPY --from=backtest-dependencies /usr/local/lib/libpython3.13.so.1.0 /usr/local/lib/
+COPY --from=backtest-dependencies /usr/local/bin/python3.13 /usr/local/bin/python3.13
+RUN ldconfig
+ENV RQALPHA_PYTHON=/usr/local/bin/python3.13
 WORKDIR /usr/src/app
 COPY --from=production-dependencies /usr/src/app/node_modules ./node_modules
 COPY --from=production-dependencies /usr/src/app/apps/back/node_modules ./apps/back/node_modules
@@ -34,6 +45,7 @@ COPY --from=builder /usr/src/app/apps/back/dist ./apps/back/dist
 COPY --from=builder /usr/src/app/apps/back/public ./apps/back/public
 COPY apps/back/.env ./apps/back/.env
 COPY apps/back/ops ./apps/back/ops
+COPY apps/back/rqalpha-worker ./apps/back/rqalpha-worker
 
 COPY apps/back/scripts/check-argon2.cjs ./apps/back/scripts/check-argon2.cjs
 COPY apps/back/scripts/check-image.cjs ./apps/back/scripts/check-image.cjs
@@ -44,6 +56,7 @@ ENV NODE_ENV=production
 RUN mkdir -p /var/log/stock && chown node:node /var/log/stock
 ENV LOG_DIR=/var/log/stock
 USER node
+RUN PYTHONDONTWRITEBYTECODE=1 "$RQALPHA_PYTHON" -m unittest discover -s rqalpha-worker
 
 EXPOSE 3000
 

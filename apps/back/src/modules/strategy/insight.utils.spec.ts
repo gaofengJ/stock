@@ -1,10 +1,4 @@
-import {
-  hotChanges,
-  observationReturn,
-  rankInsights,
-  stockInsight,
-  summarizeReturns,
-} from './insight.utils';
+import { hotChanges, rankInsights, stockInsight } from './insight.utils';
 import { StockInsight, HotStock } from './insight.entity';
 import { TrendPoint } from './trend-rules';
 
@@ -99,29 +93,6 @@ describe('Market insight statistics', () => {
       highRatio: 100,
     });
     expect(summaries.all[60]).toMatchObject({ eligible: 0, highRatio: null });
-  });
-  it('observes valid zero returns and excludes missing or suspended endpoints', () => {
-    expect(observationReturn(insight(1), insight(2))).toBe(0);
-    expect(observationReturn(insight(1), { ...insight(2), close: 110 })).toBe(
-      10,
-    );
-    expect(
-      observationReturn(insight(1), { ...insight(2), traded: false }),
-    ).toBeNull();
-    expect(observationReturn(insight(1), undefined)).toBeNull();
-    expect(
-      observationReturn(
-        { ...insight(0, '920001.BJ'), basis: '830001.BJ' },
-        { ...insight(0, '920001.BJ'), close: 220, conversion: 2 },
-      ),
-    ).toBe(10);
-    expect(summarizeReturns([0, 10, -10])).toEqual({
-      sample: 3,
-      average: 0,
-      median: 0,
-      riseRate: 33.3333,
-    });
-    expect(summarizeReturns([]).average).toBeNull();
   });
   it('does not label an unknown prior rank as a new entry', () => {
     expect(hotChanges([hot('a', 1)], null)[0].state).toBe('unknown');

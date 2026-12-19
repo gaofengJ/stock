@@ -1,7 +1,6 @@
 import { Transform, Type } from 'class-transformer';
 import {
   IsDateString,
-  IsEnum,
   IsIn,
   IsOptional,
   Matches,
@@ -9,7 +8,6 @@ import {
   ArrayMaxSize,
   ArrayUnique,
 } from 'class-validator';
-import { EStrategyType } from './strategy.enum';
 import {
   MARKET_SCOPES,
   MarketScope,
@@ -61,11 +59,4 @@ export class ExtremesDto extends InsightDateDto {
   @IsOptional() @Type(() => Number) @IsIn([20, 60]) period = 20;
 
   @IsOptional() @Type(() => Number) @IsIn([20, 60]) days = 60;
-}
-export class PerformanceDto extends InsightDateDto {
-  @IsEnum(EStrategyType) strategyType: string;
-
-  @IsOptional() @Type(() => Number) @IsIn([20, 60]) days = 20;
-
-  @IsOptional() @Matches(/^88[156]\d{3}\.TI$/) sector?: string;
 }

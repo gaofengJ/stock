@@ -1,4 +1,3 @@
-import { deflateSync } from 'zlib';
 import { TREND_DEFAULTS } from './trend-rules';
 import { INSIGHT_VERSION } from './insight.utils';
 import { InsightService } from './insight.service';
@@ -28,155 +27,27 @@ describe('InsightService observation boundaries', () => {
       {} as any,
     );
     jest.spyOn(service as any, 'calendar').mockResolvedValue(days);
-    const records = new Map(
-      days.map((date, i) => [
-        date,
-        {
-          tradeDate: date,
-          signals: {
-            ready: ['volumeBreakout'],
-            items: [{ code: '000001.SZ', keys: ['volumeBreakout'] }],
-          },
-          data: [
-            {
-              code: '000001.SZ',
-              name: '样本',
-              basis: '000001.SZ',
-              close: 100 - i * 10,
-              traded: true,
-              periods: {},
-            },
-          ],
-        },
+    return { service, sectors, db };
+  }
+  it('distinguishes zero hits from stale or unready signal days without loading stock details', async () => {
+    const { service } = setup();
+    const signals = {
+      version: INSIGHT_VERSION,
+      ready: ['fiveMaUp'],
+      parameters: TREND_DEFAULTS,
+      items: [],
+    };
+    const spy = jest.spyOn(service as any, 'snapshots').mockResolvedValue(
+      new Map([
+        [days[0], { signals }],
+        [days[1], { signals: { ...signals, version: 'old' } }],
+        [days[2], { signals: { ...signals, ready: [] } }],
       ]),
     );
-    jest.spyOn(service as any, 'observations').mockResolvedValue(records);
-    return { service, records, sectors, db };
-  }
-  it('uses exchange sessions through the chosen cutoff, not calendar days or future prices', async () => {
-    const { service } = setup();
-    const result = await service.performance(days[0], 'volumeBreakout', 20);
-    expect(result.items[0].outcomes[1].state).toBe('未到期');
-    const friday = result.items.find((r) => r.date === '2026-09-25');
-    expect(friday.outcomes[1]).toMatchObject({
-      date: '2026-09-28',
-      value: 14.2857,
-    });
-    expect(result.summary[0]).toMatchObject({
-      total: 4,
-      sample: 3,
-      pending: 1,
-      missing: 0,
-    });
-    expect(result.summary[2]).toMatchObject({
-      sample: 0,
-      pending: 4,
-      average: null,
-    });
-  });
-  it('excludes missing records from means and marks historical sector gaps', async () => {
-    const { service, records, sectors } = setup();
-    records.delete('2026-09-28');
-    const result = await service.performance(days[0], 'volumeBreakout', 20);
-    expect(result.missingDates).toEqual(['2026-09-28']);
-    expect(result.summary[0]).toMatchObject({
-      total: 3,
-      sample: 1,
-      pending: 1,
-      missing: 1,
-    });
-    sectors.snapshots.mockResolvedValue([
-      { asOf: '2026-10-01', members: [{ code: '000001.SZ' }] },
-    ]);
-    const filtered = await service.performance(
-      days[0],
-      'volumeBreakout',
-      20,
-      '881001.TI',
+    expect(await service.backtestSignals(days, 'fiveMaUp')).toEqual(
+      new Map([[days[0], []]]),
     );
-    expect(filtered.readyDays).toBe(0);
-    expect(filtered.items).toEqual([]);
-  });
-  it('separates a non-trading endpoint from missing adjustment data without changing the horizon', async () => {
-    const { service, records } = setup();
-    records.get('2026-09-28')!.data = [];
-    records.get('2026-09-29')!.data[0].close = null as any;
-    const result = await service.performance(days[0], 'volumeBreakout', 20);
-    expect(
-      result.items.find((r) => r.date === '2026-09-25').outcomes[1],
-    ).toEqual({
-      date: '2026-09-28',
-      value: null,
-      state: '观察日无成交',
-    });
-    expect(result.summary[0]).toMatchObject({
-      inactive: 1,
-      missing: 2,
-      sample: 0,
-      pending: 1,
-    });
-  });
-  it('projects only strategy signals and their future endpoints and rejects changed snapshots', async () => {
-    const { service, db } = setup();
-    (service as any).observations.mockRestore();
-    jest.spyOn(service as any, 'revisions').mockResolvedValue([]);
-    jest.spyOn(service as any, 'revision').mockReturnValue('valid');
-    const updatedAt = new Date('2026-09-30');
-    const packed = (value: unknown) =>
-      Buffer.concat([
-        Buffer.alloc(4),
-        deflateSync(Buffer.from(JSON.stringify(value))),
-      ]);
-    db.query
-      .mockResolvedValueOnce([
-        {
-          id: 1,
-          updatedAt,
-          tradeDate: '2026-09-28',
-          revision: 'valid',
-          codes: ['000001.SZ', '000002.SZ'],
-          signals: {
-            ready: ['volumeBreakout'],
-            items: [{ code: '000002.SZ', keys: ['volumeBreakout'] }],
-          },
-        },
-        {
-          id: 2,
-          updatedAt,
-          tradeDate: '2026-09-29',
-          revision: 'valid',
-          codes: ['000001.SZ', '000002.SZ'],
-          signals: { ready: ['volumeBreakout'], items: [] },
-        },
-      ])
-      .mockResolvedValueOnce([
-        ...[1, 2].map((id) => ({
-          id,
-          updatedAt,
-          revision: 'valid',
-          packed: packed(['000001.SZ', '000002.SZ']),
-        })),
-      ])
-      .mockResolvedValueOnce([
-        {
-          id: 1,
-          updatedAt,
-          revision: 'valid',
-          packed: packed({ code: '000002.SZ', close: 10, traded: true }),
-        },
-      ])
-      .mockResolvedValueOnce([]);
-    const records = await (service as any).observations(
-      ['2026-09-28', '2026-09-29'],
-      'volumeBreakout',
-    );
-    expect(records.get('2026-09-28').data).toEqual([
-      { code: '000002.SZ', close: 10, traded: true },
-    ]);
-    expect(records.has('2026-09-29')).toBe(false);
-    expect(db.query.mock.calls[1][1]).toEqual(['$[*].code', [1, 2]]);
-    expect(db.query.mock.calls[2][1]).toEqual(['$[1]', [1]]);
-    expect(db.query.mock.calls[3][1]).toEqual(['$[1]', [2]]);
+    expect(spy).toHaveBeenCalledWith(days, []);
   });
   it('invalidates stored insights after a source revision changes', async () => {
     const db: any = {

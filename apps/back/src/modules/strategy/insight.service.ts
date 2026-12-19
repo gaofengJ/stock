@@ -1,5 +1,5 @@
 /* eslint-disable no-await-in-loop, no-restricted-syntax, no-continue -- Bounded daily work shares the existing sync queue. */
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { createHash } from 'crypto';
 import * as dayjs from 'dayjs';
@@ -27,10 +27,7 @@ import { readSnapshot } from '../daily-task/sync-source.service';
 import { MarketSyncService } from '../analysis/market/market-sync.service';
 import { MarketResearchService } from '../analysis/market/market-research.service';
 import { SectorService } from '../analysis/market/sector.service';
-import {
-  BseMappingEntity,
-  MarketBreadthEntity,
-} from '../analysis/market/market.entity';
+import { BseMappingEntity } from '../analysis/market/market.entity';
 import { inScope, MarketScope } from '../analysis/market/market.constants';
 import { TrendFactorEntity, TrendFactor } from './trend.entity';
 import { StockInsightEntity, ThsHotEntity, HotStock } from './insight.entity';
@@ -38,14 +35,11 @@ import { StrategySnapshotReader } from './snapshot-reader';
 import { IncompleteFactorSnapshotError } from './trend-errors';
 import { TrendPoint, TREND_DEFAULTS } from './trend-rules';
 import {
-  HORIZONS,
   hotChanges,
   INSIGHT_VERSION,
-  observationReturn,
   positive,
   rankInsights,
   stockInsight,
-  summarizeReturns,
 } from './insight.utils';
 
 type RevisionRow = { date: string; task: string; value: string };
@@ -173,70 +167,28 @@ export class InsightService {
     return valid;
   }
 
-  /** Load only signal stocks and their observation endpoints, not every stock's history. */
-  private async observations(dates: string[], strategy: string) {
-    type Metadata = Pick<
-      StockInsightEntity,
-      'id' | 'updatedAt' | 'tradeDate' | 'revision' | 'signals'
-    >;
-    const [rows, versions] = await Promise.all([
-      this.db.query<Metadata[]>(
-        "SELECT id,updated_at updatedAt,DATE_FORMAT(trade_date,'%Y-%m-%d') tradeDate,revision,signals FROM t_processed_stock_insight WHERE trade_date IN (?)",
-        [dates],
-      ),
-      this.revisions(dates[0], dates.at(-1)!),
-    ]);
-    const valid = rows.filter(
-      (r) => r.revision === this.revision(r.tradeDate, versions),
-    );
-    const wanted = new Map(dates.map((d) => [d, new Set<string>()]));
-    valid.forEach((r) => {
-      if (!r.signals.ready.includes(strategy)) return;
-      const i = dates.indexOf(r.tradeDate);
-      r.signals.items
-        .filter((hit) => hit.keys.includes(strategy))
-        .forEach((hit) => {
-          [0, ...HORIZONS].forEach(
-            (h) => wanted.get(dates[i + h])?.add(hit.code),
-          );
-        });
+  // Only the compact signal column is needed. Never load the full RPS history here.
+  async backtestSignals(dates: string[], strategy: string) {
+    const snapshots = await this.snapshots(dates, []);
+    const signals = new Map<string, string[]>();
+    snapshots.forEach(({ signals: row }, date) => {
+      if (
+        row.version === INSIGHT_VERSION &&
+        row.ready.includes(strategy) &&
+        Object.entries(TREND_DEFAULTS).every(
+          ([key, value]) =>
+            (row.parameters as Record<string, unknown>)?.[key] === value,
+        )
+      ) {
+        signals.set(
+          date,
+          row.items
+            .filter((hit) => hit.keys.includes(strategy))
+            .map((hit) => hit.code),
+        );
+      }
     });
-    const result = new Map<
-      string,
-      Pick<StockInsightEntity, 'tradeDate' | 'signals' | 'data'>
-    >();
-    const selected = valid.filter((row) => wanted.get(row.tradeDate)?.size);
-    const indexes = await this.snapshotReader.read(
-      't_processed_stock_insight',
-      selected,
-      (codes) => codes as string[],
-      ['$[*].code'],
-    );
-    for (const row of valid) {
-      if (!wanted.get(row.tradeDate)?.size) {
-        result.set(row.tradeDate, { ...row, data: [] });
-        continue;
-      }
-      const codes = indexes.get(row.id);
-      if (!codes) continue;
-      const paths = codes.flatMap((code, i) =>
-        wanted.get(row.tradeDate)?.has(code) ? [`$[${i}]`] : [],
-      );
-      if (!paths.length) {
-        result.set(row.tradeDate, { ...row, data: [] });
-        continue;
-      }
-      const data = await this.snapshotReader.read(
-        't_processed_stock_insight',
-        [row],
-        (value) =>
-          (paths.length === 1 ? [value] : value) as StockInsightEntity['data'],
-        paths,
-      );
-      if (data.has(row.id))
-        result.set(row.tradeDate, { ...row, data: data.get(row.id)! });
-    }
-    return result;
+    return signals;
   }
 
   async buildDay(
@@ -929,116 +881,5 @@ export class InsightService {
     return row.signals.items
       .filter((hit) => hit.keys.includes(strategy))
       .map((hit) => hit.code);
-  }
-
-  async performance(
-    date: string,
-    strategy: string,
-    days: number,
-    sector?: string,
-  ) {
-    const dates = [...(await this.calendar(date, days + 10))].reverse();
-    if (!dates.length || dates.at(-1) !== date)
-      throw new BadRequestException('请选择交易日');
-    const visible = dates.slice(-days);
-    const records = await this.observations(visible, strategy);
-    const stocksByDate = new Map(
-      [...records].map(([d, row]) => [
-        d,
-        new Map(row.data.map((r) => [r.code, r])),
-      ]),
-    );
-    const samples: any[] = [];
-    const missingDates: string[] = [];
-    const memberships = new Map<string, Set<string>>();
-    const sectorAsOf = new Map<string, string | null>();
-    const breadth = await this.db.manager.find(MarketBreadthEntity, {
-      where: { tradeDate: In(visible), scope: 'all' },
-    });
-    for (const d of visible) {
-      const record = records.get(d);
-      if (!record || !record.signals.ready.includes(strategy)) {
-        missingDates.push(d);
-        continue;
-      }
-      if (sector) {
-        const [snapshot] = await this.sectors.snapshots(d, sector);
-        if (!snapshot || snapshot.asOf > d) {
-          missingDates.push(d);
-          sectorAsOf.set(d, snapshot?.asOf || null);
-          continue;
-        }
-        memberships.set(d, new Set(snapshot?.members.map((r) => r.code) || []));
-        sectorAsOf.set(d, snapshot?.asOf || null);
-      }
-      const group = breadth.find((r) => r.tradeDate === d)?.data.ma20.ratio;
-      for (const hit of record.signals.items.filter(
-        (r) =>
-          r.keys.includes(strategy) &&
-          (!sector || memberships.get(d)!.has(r.code)),
-      )) {
-        const start = stocksByDate.get(d)?.get(hit.code);
-        const index = dates.indexOf(d);
-        const outcomes = Object.fromEntries(
-          HORIZONS.map((h) => {
-            const endDate = dates[index + h];
-            if (!endDate)
-              return [h, { date: null, value: null, state: '未到期' }];
-            const end = stocksByDate.get(endDate)?.get(hit.code);
-            const value = observationReturn(start, end);
-            // A validated daily snapshot with no trade is different from a
-            // missing/stale snapshot or an unavailable adjustment basis.
-            const inactive = records.has(endDate) && (!end || !end.traded);
-            const unavailableState = inactive ? '观察日无成交' : '数据不足';
-            return [
-              h,
-              {
-                date: endDate,
-                value,
-                state: value != null ? '有效' : unavailableState,
-              },
-            ];
-          }),
-        );
-        const environment =
-          (group ?? 0) >= 50 ? '多数站上MA20' : '少数站上MA20';
-        samples.push({
-          date: d,
-          code: hit.code,
-          name: start?.name || hit.code,
-          environment: group == null ? '未知' : environment,
-          outcomes,
-        });
-      }
-    }
-    const summarize = (rows: typeof samples) =>
-      HORIZONS.map((h) => ({
-        horizon: h,
-        ...summarizeReturns(
-          rows.map((r) => r.outcomes[h].value).filter((v) => v != null),
-        ),
-        total: rows.length,
-        pending: rows.filter((r) => r.outcomes[h].state === '未到期').length,
-        inactive: rows.filter((r) => r.outcomes[h].state === '观察日无成交')
-          .length,
-        missing: rows.filter((r) => r.outcomes[h].state === '数据不足').length,
-      }));
-    return {
-      date,
-      strategy,
-      days,
-      version: INSIGHT_VERSION,
-      parameters: TREND_DEFAULTS,
-      readyDays: visible.length - missingDates.length,
-      expectedDays: visible.length,
-      missingDates,
-      summary: summarize(samples),
-      groups: ['多数站上MA20', '少数站上MA20', '未知'].map((name) => ({
-        name,
-        summary: summarize(samples.filter((r) => r.environment === name)),
-      })),
-      sectorSnapshots: [...sectorAsOf].map(([d, asOf]) => ({ date: d, asOf })),
-      items: samples.reverse(),
-    };
   }
 }

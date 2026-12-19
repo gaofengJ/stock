@@ -1,0 +1,61 @@
+.backtest, .bt-report, .bt-settings {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 16px;
+}
+.bt-controls, .bt-chart, .bt-progress {
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+.bt-period, .bt-overview, .bt-settings-title, .bt-details, .bt-table-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+.bt-start { margin-left: auto; min-width: 110px; }
+.bt-overview { margin-top: 14px; gap: 6px 20px; }
+.bt-note, .bt-overview, .bt-settings p, .bt-details, .bt-progress small {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.75;
+}
+.bt-settings-title, .bt-table-tabs { justify-content: space-between; }
+.bt-settings p, .bt-note { margin: 0; }
+.bt-fields, .bt-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(220px,100%),1fr));
+  gap: 16px;
+}
+.bt-fields .select-field, .bt-number {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+.bt-fields .ant-select, .bt-number .ant-input-number { width: 100%; flex: none; }
+.bt-details strong { color: var(--text-primary); font-size: 15px; }
+.bt-metrics {
+  grid-template-columns: repeat(4, minmax(0,1fr));
+  background: var(--color-surface-muted);
+  padding: 18px;
+  border-radius: 8px;
+}
+.bt-metrics span { color: var(--text-secondary); font-size: 13px; }
+.bt-metrics strong { display: block; font-size: clamp(16px, 1.7vw, 22px); font-variant-numeric: tabular-nums; margin-top: 4px; overflow-wrap: anywhere; }
+.bt-chart > .ant-segmented { margin-bottom: 12px; }
+.bt-table-tabs .ant-tabs { flex: 1; min-width: 0; }
+.bt-table-tabs .ant-tabs-nav { margin: 0; }
+.bt-stock.ant-btn { padding-inline: 0; }
+@media (max-width: 767px) {
+  .bt-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 12px; }
+  .bt-controls, .bt-chart { padding: 12px; }
+  .bt-period { gap: 12px; }
+  .bt-period > .ant-segmented { max-width: 100%; overflow: auto; }
+  .bt-period > .ant-picker, .bt-start { width: 100%; }
+  .bt-table-tabs .ant-tabs { flex: 1 1 100%; }
+  .bt-fields { grid-template-columns: 1fr; }
+}

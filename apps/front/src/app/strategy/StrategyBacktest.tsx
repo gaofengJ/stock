@@ -1,0 +1,212 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import {
+  Alert, Button, Collapse, DatePicker, InputNumber, Progress, Segmented, Select, Space,
+} from 'antd';
+import dayjs from 'dayjs';
+import request from '@/api/request';
+import { errorMessage } from '@/api/errors';
+import SelectField from '@/components/SelectField';
+import SectorFilter from '@/components/SectorFilter';
+import BacktestReport, { BacktestResult, ChartStock } from './BacktestReport';
+import './backtest.css';
+
+const defaults = {
+  capital: 100000,
+  positions: 5,
+  holding: 5,
+  rank: 'amount',
+  entry: 'open',
+  minAmount: 0,
+  cashMode: 'skip',
+  takeProfit: 0,
+  stopLoss: 0,
+  commission: 0.025,
+  minimum: 5,
+  stamp: 0.05,
+  transfer: 0.001,
+  slippage: 0.1,
+};
+type Settings = typeof defaults;
+type NumericKey = { [K in keyof Settings]: Settings[K] extends number ? K : never }[keyof Settings];
+const choices = (items: string[][]) => items.map(([value, label]) => ({ value, label }));
+const ranks = choices([['amount', '成交额从高到低'], ['turnover', '自由流通换手率从高到低'], ['change', '涨幅从高到低']]);
+const entries = choices([['open', '次日开盘'], ['close', '次日收盘']]);
+const cashModes = choices([['skip', '跳过该笔'], ['reduce', '按可用资金缩量']]);
+
+interface Props {
+  date: string;
+  initialRange: string | null;
+  strategy: string;
+  sector?: string;
+  onSector: (value?: string) => void;
+  onStock: (row: ChartStock, rows: ChartStock[]) => void;
+}
+interface Job {
+  id: string;
+  message: string;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  percent: number;
+  result?: BacktestResult;
+}
+
+export default function StrategyBacktest({
+  strategy, date, initialRange, sector, onSector, onStock,
+}: Props) {
+  const [range, setRange] = useState(initialRange === '20' || initialRange === '60' ? initialRange : '250');
+  const [end, setEnd] = useState(date);
+  const [start, setStart] = useState(dayjs(date).subtract(1, 'year').format('YYYY-MM-DD'));
+  const [settings, setSettings] = useState<Settings>(defaults);
+  const [job, setJob] = useState<Job>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const runId = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const params = JSON.stringify({
+    strategyType: strategy,
+    date: end,
+    ...(range === 'custom' ? { startDate: start } : { days: Number(range) }),
+    sector,
+    ...settings,
+  });
+  useEffect(() => {
+    setJob(undefined); setError(''); setBusy(false);
+    return () => { runId.current += 1; clearTimeout(timer.current); };
+  }, [params]);
+
+  const run = () => {
+    const id = runId.current + 1;
+    runId.current = id;
+    clearTimeout(timer.current);
+    setBusy(true); setJob(undefined); setError('');
+    const poll = async (task?: string) => {
+      try {
+        const { data } = await request.get<Job>(task ? `/strategy/backtest/${task}` : '/strategy/backtest', {
+          params: task ? undefined : JSON.parse(params), timeout: 20000,
+        });
+        if (runId.current !== id) return;
+        setJob(data);
+        if (data.status === 'queued' || data.status === 'running') {
+          timer.current = setTimeout(() => poll(data.id), task ? 1500 : 500);
+          return;
+        }
+        if (data.status === 'failed') setError(data.message);
+        setBusy(false);
+      } catch (e) {
+        if (runId.current !== id) return;
+        setBusy(false); setError(errorMessage(e, '回测请求失败，请稍后重试'));
+      }
+    };
+    poll();
+  };
+
+  const patch = (fields: Partial<Settings>) => setSettings((s) => ({ ...s, ...fields }));
+  const numeric = (key: NumericKey, label: string, min: number, max: number, precision = 0, step = 1) => (
+    <label className="bt-number" htmlFor={`bt-${key}`}>
+      <span>{label}</span>
+      <InputNumber
+        id={`bt-${key}`}
+        aria-label={label}
+        min={min}
+        max={max}
+        step={step}
+        precision={precision}
+        value={settings[key]}
+        onChange={(v) => { if (v != null) patch({ [key]: v }); }}
+      />
+    </label>
+  );
+  const custom = range === 'custom';
+  const changed = !!sector || JSON.stringify(settings) !== JSON.stringify(defaults);
+  return (
+    <section className="backtest" aria-label="策略回测">
+      <div className="bt-controls">
+        <div className="bt-period">
+          <strong>回测周期</strong>
+          <Segmented aria-label="回测周期" value={range} onChange={setRange} options={choices([['20', '近20日'], ['60', '近60日'], ['250', '近250日'], ['custom', '自定义']])} />
+          {custom ? (
+            <DatePicker.RangePicker
+              placeholder={['起始日期', '截止日期']}
+              value={[dayjs(start), dayjs(end)]}
+              disabledDate={(v) => v.isAfter(dayjs(), 'day')}
+              allowClear={false}
+              onChange={(_, [from, to]) => { if (from && to) { setStart(from); setEnd(to); } }}
+            />
+          ) : (
+            <Space>
+              <span>截至</span>
+              <DatePicker aria-label="回测截止日期" allowClear={false} value={dayjs(end)} disabledDate={(v) => v.isAfter(dayjs(), 'day')} onChange={(v) => { if (v) setEnd(v.format('YYYY-MM-DD')); }} />
+            </Space>
+          )}
+          <Button className="bt-start" type="primary" onClick={run} loading={busy}>{busy ? '正在回测' : '开始回测'}</Button>
+        </div>
+        <div className="bt-overview">
+          <span>{`本金 ${settings.capital.toLocaleString('zh-CN')} 元`}</span>
+          <span>{`最多持有 ${settings.positions} 只`}</span>
+          <span>
+            {entries.find((v) => v.value === settings.entry)?.label}
+            买入
+          </span>
+          <span>{`第 ${settings.holding} 个交易日收盘卖出`}</span>
+          {settings.takeProfit > 0 && <span>{`止盈 ${settings.takeProfit}%`}</span>}
+          {settings.stopLoss > 0 && <span>{`止损 ${settings.stopLoss}%`}</span>}
+          {sector && <span>已限定板块</span>}
+        </div>
+      </div>
+      <Collapse
+        size="small"
+        items={[{
+          key: 'settings',
+          label: changed ? '高级设置（已调整）' : '高级设置',
+          children: (
+            <div className="bt-settings">
+              <div className="bt-settings-title">
+                <strong>资金与持仓</strong>
+                <Button size="small" disabled={!changed} onClick={() => { setSettings(defaults); onSector(undefined); }}>恢复默认</Button>
+              </div>
+              <div className="bt-fields">
+                {numeric('capital', '初始资金（元）', 1000, 100000000, 0, 10000)}
+                {numeric('positions', '最多持股数（1 至 20）', 1, 20)}
+                <SelectField label="资金不足时"><Select value={settings.cashMode} options={cashModes} onChange={(cashMode) => patch({ cashMode })} /></SelectField>
+              </div>
+              <strong>买入条件</strong>
+              <div className="bt-fields">
+                <SelectField label="候选优先级"><Select value={settings.rank} onChange={(rank) => patch({ rank })} options={ranks} /></SelectField>
+                <SelectField label="买入时间"><Select value={settings.entry} onChange={(entry) => patch({ entry })} options={entries} /></SelectField>
+                {numeric('minAmount', '最低成交额（亿元，0 不额外限制）', 0, 1000000, 2, 0.5)}
+              </div>
+              <SectorFilter value={sector} onChange={onSector} />
+              <strong>卖出条件</strong>
+              <div className="bt-fields">
+                {numeric('holding', '持有交易日（2 至 60）', 2, 60)}
+                {numeric('takeProfit', '止盈（%，0 关闭）', 0, 1000, 2)}
+                {numeric('stopLoss', '止损（%，0 关闭）', 0, 100, 2)}
+              </div>
+              <p>买入当天计为第 1 日。收盘按含买入费用及分红的持仓成本判断止盈止损，触发后从下一交易日开盘尝试卖出。停牌或跌停时顺延。</p>
+              <strong>费用与滑点</strong>
+              <div className="bt-fields">
+                {numeric('commission', '双边佣金（%）', 0, 5, 5, 0.005)}
+                {numeric('minimum', '单笔最低佣金（元）', 0, 1000, 2)}
+                {numeric('stamp', '卖出印花税（%）', 0, 5, 5, 0.01)}
+                {numeric('transfer', '双边过户费（%）', 0, 5, 5, 0.001)}
+                {numeric('slippage', '单边滑点（%）', 0, 10, 5, 0.05)}
+              </div>
+              <p>费率按百分数填写，例如 0.025 表示万分之 2.5。滑点按成交金额计入费用。免佣时请同时将最低佣金设为 0。</p>
+            </div>
+          ),
+        }]}
+      />
+      {busy && (
+        <div role="status" className="bt-progress">
+          {job?.message || '正在准备回测'}
+          <Progress percent={job?.percent ?? 0} status="active" />
+          <small>首次回测可能需要补算历史信号，请稍候。</small>
+        </div>
+      )}
+      {error && <Alert type="error" showIcon message={error} action={<Button onClick={run}>重试</Button>} />}
+      {job?.result && <BacktestReport result={job.result} onStock={onStock} />}
+      <p className="bt-note">使用各策略的标准选股参数。每次回测从空仓开始，可选 2 至 500 个交易日。按上一交易日总资产等权分配，参考信号日收盘价按百股取整。停牌或涨停时跳过买入，期末持仓按收盘价估值。分红按税前金额计入。日线模拟无法还原排队和部分成交。</p>
+    </section>
+  );
+}

@@ -50,7 +50,7 @@ export default function StrategyRules({ strategy, options = trendDefaults, minTu
           <h3>排除条件</h3>
           <p>排除ST、退市整理及上市初期股票；缺价或历史不足时不参与。</p>
           <h3>计算口径</h3>
-          {trend ? <p>跨日价格和均线采用后复权行情。此处显示当前选股参数；历史信号表现和历史标记使用标准参数。</p> : (
+          {trend ? <p>跨日价格和均线采用后复权行情。回测与历史标记使用策略标准参数。</p> : (
             <>
               <p>不要求收盘逐日上涨或成交量逐日增加。跨日价格基准发生变化时不参与。</p>
               <p>{strategy === 'threeDaysHighVol' ? '形态日为连续三个交易日。' : '形态日从首次跳空日开始，不含跳空前的基准日。'}</p>
