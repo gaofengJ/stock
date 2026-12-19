@@ -3,6 +3,8 @@ import { DataSource } from 'typeorm';
 import { MarketInsights1791590400000 } from '../../migrations/1791590400000-MarketInsights';
 import { StockInsightEntity, ThsHotEntity } from './insight.entity';
 import { InsightService } from './insight.service';
+import { TREND_DEFAULTS } from './trend-rules';
+import { INSIGHT_VERSION } from './insight.utils';
 
 const mysqlDescribe = process.env.SYNC_TEST_MYSQL_PORT
   ? describe
@@ -72,21 +74,21 @@ mysqlDescribe('Insight migration and MySQL JSON projections', () => {
       revision: (service as any).revision(date, []),
       summary: {},
       signals: {
-        version: 'v1',
+        version: INSIGHT_VERSION,
         ready: ['gapThreeUp'],
-        parameters: {},
+        parameters: TREND_DEFAULTS,
         items: data.map(({ code }) => ({ code, keys: ['gapThreeUp'] })),
       },
       data,
     });
-    const result = await (service as any).observations([date], 'gapThreeUp');
+    const result = await (service as any).snapshots([date]);
     expect(result.get(date).data).toEqual(data);
+    const signals = await service.backtestSignals([date], 'gapThreeUp');
+    expect(signals.get(date)).toEqual(data.map((row) => row.code));
     const first = await db.manager.findOneByOrFail(StockInsightEntity, {
       tradeDate: date,
     });
     await db.manager.save(StockInsightEntity, { ...first, revision: 'old' });
-    expect(
-      (await (service as any).observations([date], 'gapThreeUp')).size,
-    ).toBe(0);
+    expect((await service.backtestSignals([date], 'gapThreeUp')).size).toBe(0);
   });
 });

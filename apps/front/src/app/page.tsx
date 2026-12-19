@@ -21,7 +21,7 @@ const features = [
   },
 ];
 const resources = [
-  { title: '历史信号表现', text: '查看有效样本与后续涨跌', href: '/strategy/?view=performance' },
+  { title: '策略回测', text: '模拟历史交易，查看收益与回撤', href: '/strategy/?view=performance' },
   { title: '个股资料', text: '查询财务、资金与机构调研', href: '/basic/stock/' },
   { title: '券商月度金股', text: '按月份和券商查找推荐名单', href: '/basic/stock/broker-picks/' },
 ];

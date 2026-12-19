@@ -4,7 +4,6 @@ import { StockInsight, HotStock } from './insight.entity';
 import { MARKET_SCOPES, inScope } from '../analysis/market/market.constants';
 
 export const INSIGHT_VERSION = 'signals-20261006-turnover5-v1';
-export const HORIZONS = [1, 3, 5, 10] as const;
 const round = (v: number) => Math.round(v * 10000) / 10000;
 export const positive = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v > 0;
@@ -108,33 +107,6 @@ export function rankInsights(rows: StockInsight[]) {
   );
 }
 
-export function observationReturn(start?: StockInsight, end?: StockInsight) {
-  if (
-    !start?.traded ||
-    !end?.traded ||
-    !positive(start.close) ||
-    !positive(end.close)
-  )
-    return null;
-  let base = start.close;
-  if (start.basis !== end.basis) {
-    if (end.basis !== end.code || !positive(end.conversion)) return null;
-    base *= end.conversion;
-  }
-  return round((end.close / base - 1) * 100);
-}
-export function summarizeReturns(values: number[]) {
-  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
-  const n = sorted.length;
-  return {
-    sample: n,
-    average: n ? round(sorted.reduce((s, v) => s + v, 0) / n) : null,
-    median: n
-      ? round((sorted[Math.floor((n - 1) / 2)] + sorted[Math.floor(n / 2)]) / 2)
-      : null,
-    riseRate: n ? round((sorted.filter((v) => v > 0).length / n) * 100) : null,
-  };
-}
 export function hotChanges(
   current: HotStock[],
   previous: HotStock[] | null,

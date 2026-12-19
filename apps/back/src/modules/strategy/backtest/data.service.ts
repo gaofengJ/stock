@@ -1,0 +1,314 @@
+/* eslint-disable no-await-in-loop, no-restricted-syntax, no-continue -- Keep the working set bounded while replaying calendar days in order. */
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+} from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { createHash } from 'node:crypto';
+import { SectorService } from '../../analysis/market/sector.service';
+import { DailyService } from '../../source/daily/daily.service';
+import { StockIdentityService } from '../../source/stock/stock-identity.service';
+import { latestSyncDate } from '../../daily-task/sync.utils';
+import { InsightService } from '../insight.service';
+import { TrendService } from '../trend.service';
+import { TREND_KEYS, TrendKey } from '../trend-rules';
+import { BacktestDto, Replay } from './backtest.dto';
+
+type Progress = (stage: string, percent: number) => void;
+interface Quote {
+  code: string;
+  name: string;
+  open: number;
+  close: number;
+  high: number;
+  low: number;
+  previous: number;
+  volume: number;
+  amount: number;
+  upperLimit: number;
+  lowerLimit: number;
+  turnover: number;
+  change: number;
+}
+const fen = (n: number) => Math.round(Number(n) * 100);
+const tuple = (r: Quote) => [
+  fen(r.open),
+  fen(r.close),
+  fen(r.high),
+  fen(r.low),
+  fen(r.previous),
+  Math.round(Number(r.volume) * 100),
+  Math.round(Number(r.amount) * 1000),
+  fen(r.upperLimit),
+  fen(r.lowerLimit),
+];
+const digest = (data: unknown) =>
+  createHash('sha256').update(JSON.stringify(data)).digest('hex');
+
+export function rankCandidates(
+  codes: string[],
+  rows: Map<string, Quote>,
+  q: BacktestDto,
+) {
+  const ranking = (code: string) =>
+    Number(rows.get(code)![q.rank] ?? -Infinity);
+  return [...new Set(codes)]
+    .filter((c) => {
+      const row = rows.get(c);
+      if (!row || !(Number(row.close) > 0 && Number(row.volume) > 0))
+        throw new ConflictException(`信号股 ${c} 缺少有效行情，请补齐后重试`);
+      return Number(row.amount) >= Math.round(q.minAmount * 100000);
+    })
+    .sort((a, b) => ranking(b) - ranking(a) || a.localeCompare(b))
+    .slice(0, q.positions);
+}
+
+@Injectable()
+export class BacktestDataService {
+  // Only fallback hits are kept in memory. The scheduled stock-insight job publishes standard signals daily.
+  private cache = new Map<string, string[]>();
+
+  constructor(
+    private db: DataSource,
+    private insights: InsightService,
+    private trends: TrendService,
+    private daily: DailyService,
+    private identity: StockIdentityService,
+    private sectors: SectorService,
+  ) {}
+
+  private async calendar(q: BacktestDto) {
+    if (q.startDate && (q.days != null || q.startDate > q.date))
+      throw new BadRequestException('请使用有效的日期区间或快捷周期');
+    if (q.date > latestSyncDate())
+      throw new BadRequestException('截止日期不能晚于最新收盘日');
+    const size = q.startDate ? 501 : q.days ?? 250;
+    const rows: { day: string }[] = await this.db.query(
+      "SELECT DATE_FORMAT(cal_date,'%Y-%m-%d') day FROM t_source_trade_cal WHERE is_open=1 AND cal_date<=? ORDER BY cal_date DESC LIMIT ?",
+      [q.date, size + 3],
+    );
+    const calendar = rows.map((r) => r.day).reverse();
+    const days = q.startDate
+      ? calendar.filter((d) => d >= q.startDate!)
+      : calendar.slice(-size);
+    if (days.length > 500)
+      throw new BadRequestException('每次最多回测 500 个交易日');
+    if (
+      days.length < 2 ||
+      calendar.length < days.length + 3 ||
+      (!q.startDate && days.length !== size)
+    )
+      throw new BadRequestException(
+        '请至少选择 2 个交易日，并确保历史行情充足',
+      );
+    return { days, calendar };
+  }
+
+  private async revision(first: string, last: string) {
+    const rows = await this.db.query(
+      `SELECT CONCAT('run:',task,trade_date) k,CONCAT(status,updated_at) v FROM t_sync_run WHERE task IN ('daily','strategy-factor') AND trade_date BETWEEN DATE_SUB(?,INTERVAL 10 MONTH) AND ?
+      UNION ALL SELECT CONCAT('factor:',trade_date),CONCAT(content_hash,updated_at) FROM t_source_strategy_factor WHERE trade_date BETWEEN DATE_SUB(?,INTERVAL 10 MONTH) AND ?
+      UNION ALL SELECT CONCAT('policy:',trade_date),reason FROM t_sync_day_policy WHERE trade_date BETWEEN DATE_SUB(?,INTERVAL 10 MONTH) AND ?
+      UNION ALL SELECT CONCAT('alias:',old_code),CONCAT(new_code,updated_at) FROM t_source_bse_mapping
+      UNION ALL SELECT 'identity',CAST(updated_at AS CHAR) FROM t_source_stock_history WHERE snapshot_key='identity' ORDER BY k`,
+      [first, last, first, last, first, last],
+    );
+    return digest(rows);
+  }
+
+  private async signals(
+    days: string[],
+    calendar: string[],
+    q: BacktestDto,
+    version: string,
+    progress: Progress,
+  ) {
+    const key = q.strategyType;
+    const signals = await this.insights.backtestSignals(days, key);
+    const cacheKey = (d: string) => [version, key, d].join('/');
+    const gaps = days.filter((d) => {
+      const cached = this.cache.get(cacheKey(d));
+      if (!signals.has(d) && cached) signals.set(d, cached);
+      return !signals.has(d);
+    });
+    const trend = TREND_KEYS.includes(key as TrendKey);
+    // Non-adjacent gaps must never be passed as consecutive trading sessions.
+    let done = 0;
+    while (done < gaps.length) {
+      const start = calendar.indexOf(gaps[done]);
+      const dates = [gaps[done]];
+      while (
+        dates.length < 8 &&
+        done + dates.length < gaps.length &&
+        calendar[start + dates.length] === gaps[done + dates.length]
+      )
+        dates.push(gaps[done + dates.length]);
+      progress(
+        `正在补算策略信号，已完成 ${done} / ${gaps.length} 日`,
+        5 + Math.floor((48 * done) / gaps.length),
+      );
+      if (trend) {
+        const batch = await this.trends.history(
+          dates,
+          [key as TrendKey],
+          {},
+          undefined,
+          true,
+        );
+        for (const row of batch.items)
+          if (batch.readyByStrategy[key]?.includes(row.date))
+            signals.set(
+              row.date,
+              row.rows.map((r) => r.tsCode),
+            );
+      } else {
+        const window = calendar.slice(start - 3, start + dates.length);
+        await this.identity.assertReady(window);
+        // Keep the full lookback for possible candidates, including aliases and
+        // suspensions. The high-turnover rule must still diagnose missing values.
+        const turnover =
+          key === 'gapThreeHighTurnover' ? '' : ' AND turnover_rate_f>5';
+        const bullish = [
+          'gapThreeUp',
+          'gapTwoUp',
+          'threeDaysHighVol',
+          'shadowWrap',
+        ].includes(key);
+        const eligible: { code: string }[] = await this.db.query(
+          `SELECT DISTINCT ts_code code FROM t_source_daily WHERE trade_date IN (?) AND amount>50000 AND vol>0 AND close*2>=high+low${turnover}${
+            bullish ? ' AND close>open' : ''
+          }`,
+          [dates],
+        );
+        const batch = await this.daily.strategyHistory(
+          window,
+          dates,
+          eligible.map((row) => row.code),
+        );
+        for (const row of batch)
+          if (row.complete)
+            signals.set(
+              row.date,
+              [...row.hits]
+                .filter(([, keys]) => keys.includes(key))
+                .map(([code]) => code),
+            );
+      }
+      for (const day of dates) {
+        const hits = signals.get(day);
+        if (!hits) throw new ConflictException(`${day} 缺少完整策略信号`);
+        if (this.cache.size >= 1000)
+          this.cache.delete(this.cache.keys().next().value!);
+        this.cache.set(cacheKey(day), hits);
+      }
+      done += dates.length;
+    }
+    return signals;
+  }
+
+  async load(q: BacktestDto, progress: Progress) {
+    progress('正在核对交易日和行情批次', 2);
+    const { days, calendar } = await this.calendar(q);
+    const first = days[0];
+    const last = days.at(-1)!;
+    const previous = calendar[calendar.indexOf(first) - 1];
+    const version = await this.revision(first, last);
+    await this.identity.assertReady(
+      days.length < 3 ? [previous, ...days] : days,
+    );
+    const signals = await this.signals(days, calendar, q, version, progress);
+    const mapping: { oldCode: string; newCode: string }[] = await this.db.query(
+      'SELECT old_code oldCode,new_code newCode FROM t_source_bse_mapping',
+    );
+    const aliases = new Map(mapping.map((m) => [m.oldCode, m.newCode]));
+    const canonical = (code: string) => aliases.get(code) || code;
+    const prices: Replay['prices'] = {};
+    const top: string[][] = [];
+    const names: Record<string, string> = {};
+    const needed = new Map<string, number>();
+    let signalCount = 0;
+    for (let i = 0; i < days.length; i += 1) {
+      const day = days[i];
+      progress(
+        `正在加载行情，已完成 ${i} / ${days.length} 日`,
+        54 + Math.floor((31 * i) / days.length),
+      );
+      let candidates = signals.get(day)!.map(canonical);
+      if (q.sector) {
+        const [snapshot] = await this.sectors.snapshots(day, q.sector);
+        if (!snapshot || snapshot.asOf > day)
+          throw new ConflictException(
+            `${day} 无可用的历史板块成分，请取消板块限制或缩短区间`,
+          );
+        const members = new Set(snapshot.members.map((m) => canonical(m.code)));
+        candidates = candidates.filter((c) => members.has(c));
+      }
+      signalCount += candidates.length;
+      const codes = new Set([...needed.keys(), ...candidates]);
+      mapping.forEach((m) => {
+        if (codes.has(m.newCode)) codes.add(m.oldCode);
+      });
+      const bars: Quote[] = codes.size
+        ? await this.db.query(
+            'SELECT ts_code code,name,open,close,high,low,pre_close previous,vol volume,amount,up_limit upperLimit,down_limit lowerLimit,turnover_rate_f turnover,pct_chg AS `change` FROM t_source_daily WHERE trade_date=? AND ts_code IN (?)',
+            [day, [...codes]],
+          )
+        : [];
+      const rows = new Map<string, Quote>();
+      for (const row of bars) {
+        const c = canonical(row.code);
+        const prior = rows.get(c);
+        if (prior && tuple(prior).join() !== tuple(row).join())
+          throw new ConflictException(`${day} ${c} 新旧代码行情冲突`);
+        rows.set(c, row);
+      }
+      const picks = rankCandidates(candidates, rows, q);
+      top.push(picks);
+      picks.forEach((c) => needed.set(c, i + q.holding));
+      prices[day] = {};
+      // Fetch only potential positions. Carry blocked exits until a tradable closing auction.
+      for (const [c, expiry] of needed) {
+        const row = rows.get(c);
+        if (!row)
+          throw new ConflictException(`${day} 缺少 ${c} 日线，无法可靠估值`);
+        const r = tuple(row);
+        const suspended = [
+          row.open,
+          row.close,
+          row.high,
+          row.low,
+          row.volume,
+        ].every((value) => value != null && Number(value) === 0);
+        if (
+          r.some((x) => !Number.isFinite(x)) ||
+          (!suspended && !r.slice(0, 7).every((value) => value > 0))
+        )
+          throw new ConflictException(`${day} ${c} 行情不完整`);
+        prices[day][c] = r;
+        names[c] = row.name || c;
+        if (i >= expiry && r[5] > 0 && r[1] > r[8]) needed.delete(c);
+      }
+    }
+    const index: { day: string; price: number }[] = await this.db.query(
+      "SELECT DATE_FORMAT(trade_date,'%Y-%m-%d') day,JSON_EXTRACT(data,'$.close') price FROM t_source_index_daily WHERE ts_code='000001.SH' AND trade_date IN (?)",
+      [days],
+    );
+    const values = new Map(index.map((r) => [r.day, Number(r.price)]));
+    const benchmark = days.every((d) => values.get(d)! > 0)
+      ? days.map((d) => values.get(d)!)
+      : null;
+    if (version !== (await this.revision(first, last)))
+      throw new ConflictException('回测期间行情批次发生变化，请重新运行');
+    const input: Replay = {
+      days,
+      previous,
+      options: q,
+      top,
+      prices,
+      codes: Object.keys(names),
+      actions: {},
+    };
+    return { input, names, benchmark, signalCount };
+  }
+}

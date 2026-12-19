@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 
 export const siteUrl = 'https://stock.mufengtongxue.com';
 export const siteName = '木风同学的投资小站';
-export const siteDescription = '面向A股盘后研究的工具网站，集中查看市场情绪、龙虎榜、策略筛选、历史信号表现、券商月度金股与个股资料，整理每日复盘和下一交易日观察计划。';
+export const siteDescription = '面向A股盘后研究的工具网站，集中查看市场情绪、龙虎榜、策略筛选、策略回测、券商月度金股与个股资料，整理每日复盘和下一交易日观察计划。';
 export const guides = [
   {
     slug: 'daily-review', title: '每日复盘：整理下一交易日计划', description: '选日期、整理观察名单、写清条件，保存复盘记录。', tool: '/review/', toolName: '每日复盘',
@@ -11,7 +11,7 @@ export const guides = [
     slug: 'strategy-screening', title: '策略选股：筛选与比较候选', description: '从策略规则入手，用自定义筛选和横向比较缩小范围。', tool: '/strategy/', toolName: '策略选股',
   },
   {
-    slug: 'signal-performance', title: '历史信号：读懂比例与中位数', description: '确认参数、观察周期和有效样本，再看信号表现。', tool: '/strategy/?view=performance', toolName: '历史信号表现',
+    slug: 'signal-performance', title: '策略回测：比较收益与风险', description: '选择策略和日期，了解模拟成交、交易费用和最大回撤。', tool: '/strategy/?view=performance', toolName: '策略回测',
   },
   {
     slug: 'broker-monthly-picks', title: '券商金股：查找每月推荐名单', description: '按月份、券商或股票查询，再通过个股档案继续研究。', tool: '/basic/stock/broker-picks/', toolName: '券商月度金股',

@@ -3,6 +3,8 @@
 .husky
 .trae
 .tmp
+output/
+**/__pycache__
 apps/back/.env.development
 apps/back/.env.server-test
 apps/back/.env.production

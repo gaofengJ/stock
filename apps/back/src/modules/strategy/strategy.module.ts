@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { BacktestService } from './backtest/backtest.service';
+import { BacktestDataService } from './backtest/data.service';
+import { EngineService } from './backtest/engine.service';
 
 import { WorkbenchModule } from '../basic/workbench/workbench.module';
 import { CandidateFinancialService } from './candidate-financial.service';
@@ -19,7 +22,7 @@ const services = [
 @Module({
   imports: [WorkbenchModule],
   controllers: [StrategyController],
-  providers: [...services],
+  providers: [...services, BacktestService, BacktestDataService, EngineService],
   exports: [...services],
 })
 export class StrategyModule {}

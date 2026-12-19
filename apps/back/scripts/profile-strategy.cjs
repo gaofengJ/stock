@@ -98,15 +98,6 @@ async function main() {
       return;
     }
     if (process.argv.includes('--details')) {
-      const { InsightService } = require('../src/modules/strategy/insight.service');
-      const insights = new InsightService(db, null, null, null, sectors, null);
-      const started = performance.now();
-      const result = await insights.performance(date, strategyType, Number(process.env.PROFILE_DAYS || 20));
-      console.log(JSON.stringify({ performanceMs:Math.round(performance.now()-started), summary:result.summary, exceptions:result.items.filter(r=>r.outcomes[1].state!=='有效'&&r.outcomes[1].state!=='未到期').map(r=>({code:r.code,date:r.date,outcome:r.outcomes[1]})) }));
-      const warmStart=performance.now();
-      const warm=await insights.performance(date,strategyType,Number(process.env.PROFILE_DAYS || 20));
-      require('node:assert/strict').deepEqual(warm,result);
-      console.log(JSON.stringify({performanceWarmMs:Math.round(performance.now()-warmStart),identical:true}));
       const chart = await service.trends.chart({date:'2026-09-08',code:'605577.SH',strategyType:'threeDaysHighVol'});
       console.log(JSON.stringify({chartCode:chart.code,signal:chart.series.at(-1)}));
       return;
