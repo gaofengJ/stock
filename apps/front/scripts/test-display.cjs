@@ -368,3 +368,65 @@ test('stock chart crosses loaded page boundaries by exactly one candle and prese
   assert.deepEqual(chartNavigation.shiftedChartRange({start:0,end:9},100,-1),{start:0,end:9});
   assert.deepEqual(chartNavigation.shiftedChartRange({start:90,end:99},100,1),{start:90,end:99});
 });
+
+const pulse = load('app/analysis/components/pulse.ts');
+const heat = load('app/analysis/senti/heat.ts');
+
+test('涨停、炸板和回封分开计数，缺失来源与零封单区分', () => {
+  const a = { limit: 'U', firstTime: '09:25:00', openTimes: 0, limitTimes: 2, fdAmount: '10', floatMv: '500' };
+  const b = { ...a, openTimes: 1, limitTimes: 3, fdAmount: '0' };
+  const items = [a, b, { limit: 'Z' }, { limit: 'D' }];
+  const stats = pulse.summarize({ items, failed: [] });
+  assert.equal(stats.rate, 200 / 3);
+  const cold = pulse.summarize({ items: [{ ...a, eastIndustry: '电子' }], failed: [] });
+  assert.equal(cold.industrySource, '东财');
+  assert.equal(cold.industries[0][0], '电子');
+  assert.equal(stats.total, 10);
+  assert.deepEqual(stats.one, [a]);
+  assert.deepEqual(stats.resealed, [b]);
+  assert.deepEqual(stats.chains, [b, a]);
+  assert.equal(pulse.sealShare(a), 2);
+  assert.equal(pulse.sealShare(b), 0);
+  assert.equal(pulse.sealShare({ ...a, floatMv: 0 }), null);
+  assert.equal(pulse.summarize({ items, failed: ['Z'] }).rate, null);
+  assert.equal(pulse.asCsv([['=A1', 'a"b', -1, null]]), '"\'=A1","a""b","-1",""');
+});
+
+test('六榜去重、权重归一化、名次异动和来源缺口', () => {
+  const weights = { ...heat.defaults, hour: 0, snow: 0, day: 60, east: 40 };
+  assert.equal(heat.validWeights(weights), true);
+  assert.equal(heat.validWeights({ ...weights, day: 0, east: 0 }), false);
+  const data = {
+    feeds: [
+      { key: 'day', rows: [{ code: 'a', pct: 3 }, { code: 'b', pct: -1 }] },
+      { key: 'east', rows: [{ code: 'b', pct: 1 }, { code: 'a', pct: null }] },
+      { key: 'tdx', rows: [{ code: 'a', pct: 2 }, { code: 'c', pct: 0 }] },
+      { key: 'concept', rows: [{ code: 'plate' }] },
+    ],
+    past: { 5: { day: ['b', 'a'], east: ['b', 'a'] }, 30: { day: ['b', 'a'] } },
+  };
+  const { rows, comparable } = heat.combine(data, weights, 5);
+  assert.equal(comparable, true);
+  assert.deepEqual(rows.map(r => [r.code, r.count, r.score, r.pct, r.delta]), [
+    ['a', 3, 100, 2.5, 1], ['b', 2, 87.5, 0, -1], ['c', 1, 0, 0, null],
+  ]);
+  assert.equal(rows[2].consensus, null);
+  assert.equal(heat.combine(data, weights, 30).comparable, false);
+  assert.equal(heat.combine(data, weights, 60).rows[0].delta, null);
+});
+
+test('次日复盘遵循真实榜单名次、个股成交与涨停有效样本', () => {
+  const day = {
+    lists: Object.fromEntries(heat.keys.map(k => [k, ['a', 'b', 'c']])),
+    eod: { a: 1, b: 11, c: 21 },
+    outcomes: { a: { pct: 10, high: true, up: true }, b: { pct: -2, high: false, up: null } },
+  };
+  const [combined] = heat.performances([day], heat.defaults, 'combined');
+  assert.deepEqual(combined.resonance, { total: 3, n: 2, high: 50, avg: 4, limit: 100, validLimit: 1 });
+  const [eod] = heat.performances([day], heat.defaults, 'eod');
+  assert.equal(eod.ten.total, 1);
+  assert.equal(eod.twenty.total, 2);
+  const [partial] = heat.performances([{ ...day, lists: { day: ['a'] } }], heat.defaults, 'combined');
+  assert.equal(partial.ten.avg, null);
+  assert.equal(partial.resonance.limit, null);
+});

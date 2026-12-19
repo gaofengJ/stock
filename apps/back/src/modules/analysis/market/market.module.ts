@@ -6,6 +6,8 @@ import {
   ThsHotEntity,
 } from '../../strategy/insight.entity';
 import { MarketController } from './market.controller';
+import { PulseService } from './pulse.service';
+import { PulseHistory } from './pulse-history';
 import { MarketService } from './market.service';
 import { MarketSyncService } from './market-sync.service';
 import { MarketBreadthService } from './market-breadth.service';
@@ -23,6 +25,8 @@ import { ThemeReviewService } from './theme-review.service';
   ],
   controllers: [MarketController, ThemeReviewController],
   providers: [
+    PulseHistory,
+    PulseService,
     MarketService,
     ThemeReviewService,
     MarketSyncService,

@@ -4,6 +4,7 @@ interface TableSize {
 }
 
 const migrationTables: Record<string, readonly string[]> = {
+  MarketHeat1792843200000: ['t_market_heat'],
   NewsIndexQueue1792756800000: ['t_news_index_queue'],
   StrategyFactorRead1792454400000: ['t_source_strategy_factor'],
   ReviewAssets1792368000000: ['t_review_image', 't_review_publication'],
@@ -82,6 +83,7 @@ const migrationOperations: Record<
   string,
   'create' | 'data' | 'schema' | 'full-database'
 > = {
+  MarketHeat1792843200000: 'create',
   NewsIndexQueue1792756800000: 'create',
   StrategyFactorRead1792454400000: 'schema',
   ReviewAssets1792368000000: 'schema',

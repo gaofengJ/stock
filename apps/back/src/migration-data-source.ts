@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import * as dotenv from 'dotenv';
 import { DataSource } from 'typeorm';
+import { MarketHeat1792843200000 } from './migrations/1792843200000-MarketHeat';
 import { NewsIndexQueue1792756800000 } from './migrations/1792756800000-NewsIndexQueue';
 import { StrategyFactorRead1792454400000 } from './migrations/1792454400000-StrategyFactorRead';
 import { ReviewAssets1792368000000 } from './migrations/1792368000000-ReviewAssets';
@@ -77,6 +78,7 @@ export default new DataSource({
     ReviewAssets1792368000000,
     StrategyFactorRead1792454400000,
     NewsIndexQueue1792756800000,
+    MarketHeat1792843200000,
   ],
   migrationsTransactionMode: 'none',
   logging: false,

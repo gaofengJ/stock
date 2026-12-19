@@ -802,6 +802,7 @@ mysqlDescribe('MySQL 同步事务与迁移回归', () => {
         'ReviewAssets1792368000000',
         'StrategyFactorRead1792454400000',
         'NewsIndexQueue1792756800000',
+        'MarketHeat1792843200000',
       ]);
       expect(before.counts.t_source_daily).toEqual({ rows: 2, duplicates: 1 });
       expect(before.requiredFreeBytes).toBe(before.totalBytes * 4 + 1024 ** 3);

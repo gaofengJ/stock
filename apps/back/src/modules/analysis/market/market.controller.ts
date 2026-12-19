@@ -8,9 +8,16 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Permit } from '@/modules/auth/permissions';
 import { QueryTimeout } from '@/decorators/query-timeout.decorator';
+import { PulseService } from './pulse.service';
+import { PulseHistory } from './pulse-history';
 import { MarketService } from './market.service';
 import { MarketBreadthService } from './market-breadth.service';
-import { DragonQueryDto, MarketQueryDto, ResearchQueryDto } from './market.dto';
+import {
+  DragonQueryDto,
+  MarketQueryDto,
+  ResearchQueryDto,
+  StockCodeQueryDto,
+} from './market.dto';
 import { SectorService } from './sector.service';
 import { SectorQueryDto } from './sector.dto';
 import { MarketResearchService } from './market-research.service';
@@ -33,7 +40,45 @@ export class MarketController {
     private sectors: SectorService,
     private research: MarketResearchService,
     private insights: InsightService,
+    private pulse: PulseService,
+    private history: PulseHistory,
   ) {}
+
+  @Get('heat')
+  @Permit('analysis:senti')
+  heat() {
+    return this.pulse.heat();
+  }
+
+  @Get('heat-review')
+  @Permit('analysis:senti')
+  heatReview() {
+    return this.history.review();
+  }
+
+  @Get('heat-trend')
+  @Permit('analysis:senti')
+  heatTrend(@Query() q: StockCodeQueryDto) {
+    return this.history.trend(q.code);
+  }
+
+  @Get('limit-board')
+  @Permit('analysis:limits')
+  limitBoard(@Query() q: MarketQueryDto) {
+    return this.pulse.limits(q, false);
+  }
+
+  @Get('live-boards')
+  @Permit('analysis:limits')
+  liveBoards(@Query() q: DragonQueryDto) {
+    return this.pulse.liveBoards(q.code, q.date);
+  }
+
+  @Get('live-limits')
+  @Permit('analysis:limits')
+  liveLimits(@Query() q: MarketQueryDto) {
+    return this.pulse.limits(q, true);
+  }
 
   @Get('popularity')
   @Permit('analysis:senti')

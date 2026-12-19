@@ -58,11 +58,12 @@ export class MarketQueryDto {
 export class ResearchQueryDto extends MarketQueryDto {
   @IsOptional() @Matches(/^\d{6}\.(SH|SZ|BJ)$/) code?: string;
 }
-export class DragonQueryDto {
+export class StockCodeQueryDto {
+  @Matches(/^\d{6}\.(SH|SZ|BJ)$/) code: string;
+}
+export class DragonQueryDto extends StockCodeQueryDto {
   @ApiPropertyOptional({ example: '2026-09-24' })
   @IsDateString({ strict: true })
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   date: string;
-
-  @Matches(/^\d{6}\.(SH|SZ|BJ)$/) code: string;
 }
