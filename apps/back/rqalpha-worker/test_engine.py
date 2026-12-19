@@ -47,6 +47,41 @@ def tape(**options):
 
 
 class BacktestTest(unittest.TestCase):
+    def test_optimized_breakout_stop_uses_signal_volatility_and_waits_for_open(self):
+        job = tape(holding=3)
+        job["volatilityBps"] = {DAYS[0]: {CODE: 400}}
+        job["dynamicExit"] = [1.5, 2, 1]
+        job["prices"][DAYS[1]][CODE][1] = 940
+        job["prices"][DAYS[2]][CODE][4] = 940
+        job["prices"][DAYS[2]][CODE][0] = 900
+        result = run(job)
+        self.assertEqual(result["skips"][0]["date"], DAYS[2])
+        sale = result["trades"][1]
+        self.assertEqual((sale["date"], sale["reason"]), (DAYS[3], "波动止损"))
+        del job["dynamicExit"]
+        sale = run(job)["trades"][1]
+        self.assertEqual(sale["reason"], "持有到期")
+
+    def test_optimized_shadow_trails_peak_of_closing_profits(self):
+        job = tape()
+        job["dynamicExit"] = [0.75, 1, 0.5]
+        job["volatilityBps"] = {DAYS[0]: {CODE: 400}}
+        for i, close in enumerate([1040, 1060, 1040], 1):
+            job["prices"][DAYS[i]][CODE][1] = close
+            job["prices"][DAYS[i + 1]][CODE][4] = close
+        job["prices"][DAYS[4]][CODE][0] = 1015
+        sale = run(job)["trades"][1]
+        self.assertEqual((sale["date"], sale["reason"], sale["price"]),
+                         (DAYS[4], "移动止盈", 10.15))
+
+    def test_optimized_empty_signals_leave_account_in_cash(self):
+        job = tape()
+        job.update(codes=[], top=[[] for _ in DAYS], prices={d: {} for d in DAYS},
+                   dynamicExit=[1.5, 2, 1], volatilityBps={})
+        result = run(job)
+        self.assertEqual(result["trades"], [])
+        self.assertEqual(result["summary"]["assets"], 10000)
+
     def test_next_open_fifth_close_costs_and_clean_next_run(self):
         job = tape(
             commission=0.025, minimum=5, stamp=0.05, transfer=0.001, slippage=0.1

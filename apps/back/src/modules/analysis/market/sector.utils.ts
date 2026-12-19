@@ -1,4 +1,21 @@
-import { ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
+import type { SectorService } from './sector.service';
+
+/** Historical signals cannot use the display fallback to the earliest later snapshot. */
+export async function historicalSectorCodes(
+  service: Pick<SectorService, 'snapshots'> | undefined,
+  day: string,
+  sector: string,
+  canonical: (code: string) => string,
+) {
+  if (!service) throw new ServiceUnavailableException('同花顺分类服务暂不可用');
+  const [snapshot] = await service.snapshots(day, sector);
+  if (!snapshot || snapshot.asOf > day)
+    throw new ConflictException(
+      `${day} 无可用的历史板块成分，请取消板块限制或缩短区间`,
+    );
+  return new Set(snapshot.members.map((m) => canonical(m.code)));
+}
 
 /** Raw stock/limit industries use a different taxonomy and must never escape as labels. */
 export function withoutSectorClassification<T>(row: T) {

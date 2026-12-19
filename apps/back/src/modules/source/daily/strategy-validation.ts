@@ -125,3 +125,18 @@ export function hasValidStrategySequence(
     );
   });
 }
+
+type ShapeDay = StrategyTradingDay & { upLimit: NumericValue };
+
+/** Shared geometry. Each variant owns its turnover and gain filters. */
+export function matchesShadowWrap(d1: ShapeDay, d2: ShapeDay, d3: ShapeDay) {
+  return (
+    hasValidStrategySequence([d1, d2, d3]) &&
+    meetsCommonStrategyConditions([d2, d3]) &&
+    Number(d2.low) > Number(d1.high) &&
+    hasUpperShadowAboveThreePercent(d2) &&
+    Number(d3.close) > Number(d2.high) &&
+    Number(d3.low) > Number(d1.high) &&
+    Number(d3.close) > Number(d3.open)
+  );
+}

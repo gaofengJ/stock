@@ -36,6 +36,7 @@ import { confirmedListingDay, listingDayFactor } from './listing-day-factor';
 import { StockHistoryEntity } from '../source/stock/stock-history.entity';
 import { StrategySnapshotReader, SnapshotVersion } from './snapshot-reader';
 import {
+  breakoutAt,
   evaluateTrend,
   requiredTrendDays,
   TREND_KEYS,
@@ -429,7 +430,11 @@ export class TrendService {
   }
 
   private async chartEvidence(
-    dto: TrendOptions & { date: string; strategyType: string },
+    dto: TrendOptions & {
+      date: string;
+      strategyType: string;
+      variant?: string;
+    },
     code: string,
     dates: string[],
     points: (TrendPoint | undefined)[],
@@ -506,7 +511,10 @@ export class TrendService {
       };
     });
     if (!enriched.at(-1)?.eligible) return null;
-    const evidence = evaluateTrend(key, enriched, dto);
+    const evidence =
+      dto.variant === 'optimized' && key === 'volumeBreakout'
+        ? breakoutAt(enriched, enriched.length - 1)
+        : evaluateTrend(key, enriched, dto);
     return evidence ? { strategy: key, ...evidence } : null;
   }
 

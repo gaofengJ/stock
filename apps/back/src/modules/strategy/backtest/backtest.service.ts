@@ -1,5 +1,6 @@
 /* eslint-disable no-await-in-loop, no-restricted-syntax -- Single-worker queue and bounded dividend replay. */
 import {
+  BadRequestException,
   ConflictException,
   HttpException,
   HttpStatus,
@@ -9,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { TushareService, ITushareData } from '@/shared/tushare/tushare.service';
+import { requireProfile } from '../optimized-rules';
 import { BacktestDto, Replay } from './backtest.dto';
 import { BacktestDataService } from './data.service';
 import { EngineService } from './engine.service';
@@ -85,6 +87,14 @@ export class BacktestService {
   ) {}
 
   start(q: BacktestDto) {
+    if (q.variant === 'optimized') {
+      const profile = requireProfile(q.strategyType);
+      if (q.rank !== profile.rank)
+        throw new BadRequestException('优化版使用策略预设排序');
+      if (profile.exit && (q.takeProfit || q.stopLoss))
+        throw new BadRequestException('该优化版已使用动态止盈止损');
+    } else if (q.rank === 'lowChange' || q.rank === 'volumeMultiple')
+      throw new BadRequestException('原版不支持该排序');
     const key = JSON.stringify(q);
     const active = [...this.jobs.values()].filter(
       (e) => !Number.isFinite(e.expires),

@@ -21,6 +21,15 @@ function queryBoolean(value: unknown) {
 }
 
 export class StrategyListQueryDto {
+  @IsOptional() @IsIn(['original', 'optimized']) variant?:
+    | 'original'
+    | 'optimized';
+
+  @IsOptional()
+  @Transform(({ obj, key }) => queryBoolean(obj[key]))
+  @IsBoolean()
+  includeTiming?: boolean;
+
   @IsOptional()
   @Transform(({ obj, key }) => queryBoolean(obj[key]))
   @IsBoolean()

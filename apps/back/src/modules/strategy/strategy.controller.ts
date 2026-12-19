@@ -115,6 +115,8 @@ export class StrategyController {
   @ApiOperation({ summary: '策略选股结果列表' })
   @ApiResult({ type: [DailyEntity] })
   list(@Query() dto: StrategyListQueryDto) {
+    if (dto.variant === 'optimized' && dto.includeTiming)
+      return this.strategyService.optimizedSelection(dto);
     const ret = this.strategyService.list(dto);
     return ret;
   }

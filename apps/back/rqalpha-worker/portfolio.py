@@ -160,6 +160,11 @@ class Book:
             self.active[c] = dict(
                 index=self.i, qty=q, original=q, cost=p * q + f, exit=None
             )
+            if self.data.get("dynamicExit"):
+                # Lock the scale at the signal close, before any execution prices.
+                bps = self.data["volatilityBps"][self.days[self.i - 1]][c]
+                assert 200 <= bps <= 600
+                self.active[c].update(unit=bps * (p * q + f), best=0)
             entry = self.i
         else:
             lot = self.active.pop(c)
@@ -192,7 +197,16 @@ class Book:
                 cost = lot["cost"]
                 change = (r[1] * q - cost) * 10000
                 if not lot["exit"]:
-                    if self.profit_bp and change >= self.profit_bp * cost:
+                    if self.data.get("dynamicExit"):
+                        stop, arm, trail = self.data["dynamicExit"]
+                        lot["best"] = max(lot["best"], change)
+                        unit = lot["unit"]
+                        if lot["best"] >= arm * unit:
+                            if change <= 0 or lot["best"] - change >= trail * unit:
+                                lot["exit"] = "移动止盈"
+                        elif change <= -stop * unit:
+                            lot["exit"] = "波动止损"
+                    elif self.profit_bp and change >= self.profit_bp * cost:
                         lot["exit"] = "止盈"
                     elif self.loss_bp and cost > 0 and change <= -self.loss_bp * cost:
                         lot["exit"] = "止损"

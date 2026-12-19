@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Type, Expose, Transform } from 'class-transformer';
 import {
   IsDateString,
   IsEnum,
@@ -10,10 +10,15 @@ import {
   Max,
   Min,
 } from 'class-validator';
+import { optimizedProfile, DynamicExit } from '../optimized-rules';
 import { InsightDateDto } from '../insight.dto';
 import { EStrategyType } from '../strategy.enum';
 
 export class BacktestDto extends InsightDateDto {
+  @IsOptional() @IsIn(['original', 'optimized']) variant?:
+    | 'original'
+    | 'optimized';
+
   @IsEnum(EStrategyType) strategyType: EStrategyType;
 
   @IsOptional()
@@ -29,12 +34,27 @@ export class BacktestDto extends InsightDateDto {
 
   @Type(() => Number) @IsInt() @Min(1) @Max(20) positions = 5;
 
-  @Type(() => Number) @IsInt() @Min(2) @Max(60) holding = 5;
+  @Expose()
+  @Transform(({ obj, value }) =>
+    obj.variant === 'optimized' && obj.holding === undefined
+      ? optimizedProfile(obj.strategyType)?.holding ?? 5
+      : value ?? 5,
+  )
+  @Type(() => Number)
+  @IsInt()
+  @Min(2)
+  @Max(60)
+  holding = 5;
 
-  @IsIn(['amount', 'turnover', 'change']) rank:
-    | 'amount'
-    | 'turnover'
-    | 'change' = 'amount';
+  @Expose()
+  @Transform(({ obj, value }) =>
+    obj.variant === 'optimized' && obj.rank === undefined
+      ? optimizedProfile(obj.strategyType)?.rank ?? 'amount'
+      : value ?? 'amount',
+  )
+  @IsIn(['amount', 'turnover', 'change', 'lowChange', 'volumeMultiple'])
+  rank: 'amount' | 'turnover' | 'lowChange' | 'volumeMultiple' | 'change' =
+    'amount';
 
   @IsIn(['open', 'close']) entry = 'open';
 
@@ -98,4 +118,6 @@ export interface Replay {
   prices: Record<string, Record<string, number[]>>;
   top: string[][];
   actions: Actions;
+  dynamicExit?: DynamicExit;
+  volatilityBps?: Record<string, Record<string, number>>;
 }

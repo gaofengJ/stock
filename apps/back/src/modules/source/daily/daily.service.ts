@@ -29,7 +29,7 @@ import { StockIdentityService } from '../stock/stock-identity.service';
 import {
   hasHighFreeTurnover,
   hasValidStrategySequence,
-  hasUpperShadowAboveThreePercent,
+  matchesShadowWrap,
   meetsCommonStrategyConditions,
 } from './strategy-validation';
 
@@ -515,16 +515,9 @@ export class DailyService {
 
       if (!d1 || !d2 || !d3) return;
 
-      if (!hasValidStrategySequence([d1, d2, d3])) return;
-      if (!meetsCommonStrategyConditions([d2, d3])) return;
-      if (!hasHighFreeTurnover([d2, d3], minTurnoverRateF)) return;
-
       if (
-        +d2.low > +d1.high && // 第一天形成向上跳空缺口，且当日未回补
-        hasUpperShadowAboveThreePercent(d2) && // 整数分精确判断上影幅度严格大于3%
-        +d3.close > +d2.high && // 第二天收盘价必须高于第一天最高价
-        +d3.low > +d1.high && // 允许部分回补，但最低价不能触及或跌破D1最高价
-        +d3.close > +d3.open // 反包日必须收阳
+        matchesShadowWrap(d1, d2, d3) &&
+        hasHighFreeTurnover([d2, d3], minTurnoverRateF)
       ) {
         // 返回第二日数据，便于策略页直接展示最新交易日结果
         result.push(d3);

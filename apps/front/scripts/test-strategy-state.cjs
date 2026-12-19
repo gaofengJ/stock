@@ -28,3 +28,18 @@ test('换手率允许零门槛及两位小数，无效共享参数回到默认5%
 test('应用参数写入链接后完整恢复，包括false及零容差',()=>{const expected={...trendDefaults,breakoutDays:60,volumeDays:10,volumeMultiple:2.2,fiveMaMode:'current',aboveMa5:true,bullish:false,pullbackBelow:0};const query=new URLSearchParams(writeStrategyOptions(expected));assert.deepEqual(readStrategyOptions(query),expected);});
 test('无效共享链接不制造异常参数或真假反转',()=>{const query=new URLSearchParams('breakoutDays=NaN&volumeDays=2.5&volumeMultiple=99&fiveMaMode=bad&aboveMa5=false&bullish=yes&expandingVolume=false&contractionRatio=-1');assert.deepEqual(readStrategyOptions(query),trendDefaults);assert(Object.values(writeStrategyOptions()).every(v=>v===undefined));});
 test('日期校验拒绝自动进位和格式错误',()=>{assert.equal(validStrategyDate('2026-02-30'),undefined);assert.equal(validStrategyDate('2026-9-30'),undefined);assert.equal(validStrategyDate('2026-09-30'),'2026-09-30');});
+
+test('只有三个策略提供优化版本，旧链接、未知版本和其他策略使用原版',()=>{
+ const {selectedProfile,optimizedProfile}=load('optimized');
+ for(const [key,holding,rank,exit] of [['volumeBreakout',3,'lowChange',true],['shadowWrap',5,'lowChange',true],['breakoutPullback',3,'volumeMultiple',false]]){
+   const preset=selectedProfile(key,'optimized');
+   assert.equal(preset.holding,holding);
+   assert.equal(preset.rank,rank);
+   assert.equal(Boolean(preset.exit),exit);
+   for(const value of [undefined,null,'original','other']) assert.equal(selectedProfile(key,value),undefined);
+ }
+ for(const key of ['fiveMaUp','gapThreeUp','gapTwoUp','gapThreeHighTurnover','threeDaysHighVol','continuousGap','constructor']){
+   assert.equal(optimizedProfile(key),undefined);
+   assert.equal(selectedProfile(key,'optimized'),undefined);
+ }
+});

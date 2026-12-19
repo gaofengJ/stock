@@ -16,7 +16,7 @@ interface Day { date: string; assets: number; cash: number; positions: Record<st
 interface Event { date: string; code: string; cash?: number; shares?: number; reason?: string; side?: string }
 export interface BacktestResult {
   engine: string;
-  options: { capital: number; strategyType: string };
+  options: { capital: number; strategyType: string; variant?: 'original' | 'optimized'; holding: number };
   summary: { assets: number; totalReturn: number; drawdown: number; closed: number; winRate: number | null; fees: number };
   daily: Day[];
   benchmark: number[] | null;
@@ -58,7 +58,7 @@ function download(result: BacktestResult, tab: string) {
   }).join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
-  a.download = `${name}-${result.options.strategyType}-${daily[0].date}-${daily[daily.length - 1].date}.csv`;
+  a.download = `${name}-${result.options.strategyType}${result.options.variant === 'optimized' ? '-优化版' : ''}-${daily[0].date}-${daily[daily.length - 1].date}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -114,6 +114,7 @@ export default function BacktestReport({ result, onStock }: {
         <strong>{`${daily[0].date} 至 ${last.date}`}</strong>
         <span>{`${daily.length} 个交易日`}</span>
         <span>{`${signalCount.toLocaleString()} 个选股信号`}</span>
+        {options.variant === 'optimized' && <span>{`${options.strategyType === 'volumeBreakout' ? '优化版 B' : '优化版'}，计划持有${options.holding}日`}</span>}
         <span>{engine}</span>
       </div>
       {!trades.length && <Alert type="info" showIcon message={signalCount ? '区间内没有成交，请检查买入条件、可用资金及未成交记录。' : '区间内没有符合策略的信号，资金保持空仓。'} />}
