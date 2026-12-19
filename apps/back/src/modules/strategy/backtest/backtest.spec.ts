@@ -135,7 +135,7 @@ describe('backtest data', () => {
       { assertReady: jest.fn() } as any,
       sectors as any,
     );
-    return { service, trends, daily, bars, calendar };
+    return { service, trends, daily, bars, calendar, snapshots };
   }
   it('recomputes disjoint gaps separately, retains zero hits, and reuses valid results', async () => {
     const { service, trends } = setup();
@@ -165,6 +165,33 @@ describe('backtest data', () => {
     );
     expect(input.top).toEqual([[code], [], [code]]);
   });
+  it.each([false, true])(
+    'defers a gap after the entry session to actual holdings (held=%s)',
+    async (held) => {
+      const { service, snapshots, bars } = setup();
+      snapshots.backtestSignals.mockResolvedValue(
+        new Map([
+          [days[0], [code]],
+          [days[1], []],
+          [days[2], []],
+        ]),
+      );
+      bars.set(days[2], []);
+      const daily = days.map((date, i) => ({
+        date,
+        positions: held && i === 1 ? { [code]: 100 } : {},
+      }));
+      const engine = { run: jest.fn(async () => ({ daily, summary: {} })) };
+      const api = new BacktestService(service, engine as any, {} as any);
+      const job = api.start(options());
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+      expect(engine.run).toHaveBeenCalledTimes(1);
+      expect(job.status).toBe(held ? 'failed' : 'done');
+      if (held) expect(job.message).toContain('2025-03-05 缺少 600000.SH 日线');
+    },
+  );
   it('blocks incomplete valuations and forward-looking sector membership', async () => {
     const { service, bars } = setup();
     bars.set(days[1], []);
@@ -219,7 +246,7 @@ describe('backtest jobs and corporate actions', () => {
     ).toThrow('除权息');
   });
   it('coalesces active jobs, bounds the queue, and looks up a completed run by id', async () => {
-    const market = { load: jest.fn(async () => ({ input: {} })) };
+    const market = { load: jest.fn(async () => ({ input: { days: [] } })) };
     const engine = {
       run: jest.fn(async () => ({ summary: { assets: 100000 } })),
     };
