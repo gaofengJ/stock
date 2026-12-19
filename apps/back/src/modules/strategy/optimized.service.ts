@@ -47,7 +47,11 @@ type Bar = Pick<
   | 'downLimit'
   | 'pctChg'
 >;
-type MarketPoint = TrendPoint & { snapshotClose: number };
+type MarketPoint = TrendPoint & {
+  snapshotClose: number;
+  rawClose: number;
+  continuous: boolean;
+};
 type DailyFrame = {
   points: Map<string, MarketPoint>;
   bars: Map<string, Bar>;
@@ -133,6 +137,8 @@ function marketFrame(
       const point: MarketPoint = {
         date: day,
         snapshotClose: close,
+        rawClose: +bar.close,
+        continuous: !!sameBasis,
         open: +bar.open * factor,
         close: +bar.close * factor,
         high: +bar.high * factor,
@@ -146,15 +152,24 @@ function marketFrame(
       if (valid && recent.length === 9) {
         const window = [...recent.map((r) => lookup(r, code)), point];
         if (window.every((p): p is MarketPoint => !!p)) {
-          // Breadth uses the published ten closes, independent of the
-          // candle multiplier anchored at the start of each strategy's scan.
+          // Anchor each uninterrupted stretch at its last published close.
+          // This keeps equal prices equal despite rounding and makes the
+          // ten-day comparison independent of the strategy's warm-up.
+          let multiplier = 1;
+          const prices = new Array<number>(10);
+          for (let i = 9; i >= 0; i -= 1) {
+            const p = window[i];
+            if (i === 9 || !window[i + 1].continuous)
+              multiplier = p.snapshotClose / p.rawClose;
+            prices[i] = p.rawClose * multiplier;
+          }
           const closes = window.some((p) => p.basis && p.basis !== code)
             ? normalizeTrendSeries(
-                window.map((p) => ({ ...p, close: p.snapshotClose })),
+                window.map((p, i) => ({ ...p, close: prices[i] })),
                 code,
                 10,
               )?.map((p) => p!.close)
-            : window.map((p) => p.snapshotClose);
+            : prices;
           if (closes) {
             market.total += 1;
             const average = closes.reduce((sum, price) => sum + price, 0) / 10;

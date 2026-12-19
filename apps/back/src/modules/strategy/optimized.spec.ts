@@ -310,7 +310,7 @@ it('keeps equal highs out of breakouts across changing adjustment precision and 
     upLimit: '11.00',
     ...overrides[i - 19],
   }));
-  let adjustedCloseOverride: number | undefined;
+  const adjustedCloses = new Map<number, number>([[21, 21.201]]);
   const db = {
     query: async (sql: string, args: any[]) => {
       if (sql.includes('FROM t_source_trade_cal'))
@@ -326,9 +326,7 @@ it('keeps equal highs out of breakouts across changing adjustment precision and 
             [
               code,
               20,
-              s.id === 22 && adjustedCloseOverride
-                ? adjustedCloseOverride
-                : +bar.close * 2 + (s.id === 21 ? 0.001 : 0),
+              adjustedCloses.get(s.id) ?? +bar.close * 2,
               +bar.high * 2,
               19.8,
             ],
@@ -376,10 +374,19 @@ it('keeps equal highs out of breakouts across changing adjustment precision and 
   await expect(
     service.candidates(dates[1], breakout.key, '881001.TI'),
   ).resolves.toMatchObject({ rows: [] });
-  // A historical factor correction may leave raw preClose unchanged.
-  // Breadth must use the published close even when shape prices stay continuous.
-  adjustedCloseOverride = 19.95;
+  // The earlier factor revision precedes the breadth window. At an
+  // ex-date, it must not affect the prior nine closes in a longer replay.
+  bars[21].preClose = '10.50';
+  adjustedCloses.set(1, 22);
+  sessions[0].updatedAt = new Date(2026, 1, 1);
   sessions[21].updatedAt = new Date(2026, 1, 1);
+  const revised = await service.scan(dates, breakout.key);
+  const fromList = await service.scan([dates[1]], breakout.key);
+  expect(revised.get(dates[1])?.timing).toEqual(fromList.get(dates[1])?.timing);
+  expect(revised.get(dates[1])?.timing.width).toBe(100);
+  // An in-window change on the ex-date must still affect the comparison.
+  adjustedCloses.set(22, 19.95);
+  sessions[21].updatedAt = new Date(2026, 1, 2);
   const updated = await service.scan(dates, breakout.key);
   expect(updated.get(dates[1])).toMatchObject({
     timing: { width: 0, passed: false },
