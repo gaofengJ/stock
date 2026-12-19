@@ -128,7 +128,8 @@ export default function BacktestReport({ result, onStock }: {
       </div>
       <div className="bt-chart">
         <Segmented aria-label="图表指标" value={mode} onChange={setMode} options={[{ value: 'return', label: '累计收益' }, { value: 'drawdown', label: '回撤' }]} />
-        <CChart genOptions={chart} height={316} />
+        {/* ECharts merges series by default. The drawdown view must drop the benchmark return. */}
+        <CChart key={mode} genOptions={chart} height={316} />
       </div>
       <div className="bt-table-tabs">
         <Tabs
