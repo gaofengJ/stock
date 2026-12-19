@@ -47,8 +47,9 @@ type Bar = Pick<
   | 'downLimit'
   | 'pctChg'
 >;
+type MarketPoint = TrendPoint & { snapshotClose: number };
 type DailyFrame = {
-  points: Map<string, TrendPoint>;
+  points: Map<string, MarketPoint>;
   bars: Map<string, Bar>;
   streaks: Map<string, number>;
   market: MarketDay;
@@ -68,7 +69,7 @@ function marketFrame(
   previous: DailyFrame[],
 ) {
   const raw = new Map<string, Bar>();
-  const points = new Map<string, TrendPoint>();
+  const points = new Map<string, MarketPoint>();
   const streaks = new Map<string, number>();
   const market: MarketDay = {
     index,
@@ -129,8 +130,9 @@ function marketFrame(
       const factor = sameBasis
         ? priorPoint.close / +priorBar.close
         : close / +bar.close;
-      const point: TrendPoint = {
+      const point: MarketPoint = {
         date: day,
+        snapshotClose: close,
         open: +bar.open * factor,
         close: +bar.close * factor,
         high: +bar.high * factor,
@@ -143,15 +145,20 @@ function marketFrame(
       points.set(code, point);
       if (valid && recent.length === 9) {
         const window = [...recent.map((r) => lookup(r, code)), point];
-        if (window.every(Boolean)) {
-          const normalized = window.some((p) => p!.basis && p!.basis !== code)
-            ? normalizeTrendSeries(window, code, 10)
-            : window;
-          if (normalized) {
+        if (window.every((p): p is MarketPoint => !!p)) {
+          // Breadth uses the published ten closes, independent of the
+          // candle multiplier anchored at the start of each strategy's scan.
+          const closes = window.some((p) => p.basis && p.basis !== code)
+            ? normalizeTrendSeries(
+                window.map((p) => ({ ...p, close: p.snapshotClose })),
+                code,
+                10,
+              )?.map((p) => p!.close)
+            : window.map((p) => p.snapshotClose);
+          if (closes) {
             market.total += 1;
-            const average =
-              normalized.reduce((sum, p) => sum + p!.close, 0) / 10;
-            if (normalized[9]!.close > average * (1 + 1e-10)) market.above += 1;
+            const average = closes.reduce((sum, price) => sum + price, 0) / 10;
+            if (closes[9] > average * (1 + 1e-10)) market.above += 1;
           }
         }
       }

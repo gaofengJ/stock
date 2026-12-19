@@ -310,6 +310,7 @@ it('keeps equal highs out of breakouts across changing adjustment precision and 
     upLimit: '11.00',
     ...overrides[i - 19],
   }));
+  let adjustedCloseOverride: number | undefined;
   const db = {
     query: async (sql: string, args: any[]) => {
       if (sql.includes('FROM t_source_trade_cal'))
@@ -325,7 +326,9 @@ it('keeps equal highs out of breakouts across changing adjustment precision and 
             [
               code,
               20,
-              +bar.close * 2 + (s.id === 21 ? 0.001 : 0),
+              s.id === 22 && adjustedCloseOverride
+                ? adjustedCloseOverride
+                : +bar.close * 2 + (s.id === 21 ? 0.001 : 0),
               +bar.high * 2,
               19.8,
             ],
@@ -373,6 +376,15 @@ it('keeps equal highs out of breakouts across changing adjustment precision and 
   await expect(
     service.candidates(dates[1], breakout.key, '881001.TI'),
   ).resolves.toMatchObject({ rows: [] });
+  // A historical factor correction may leave raw preClose unchanged.
+  // Breadth must use the published close even when shape prices stay continuous.
+  adjustedCloseOverride = 19.95;
+  sessions[21].updatedAt = new Date(2026, 1, 1);
+  const updated = await service.scan(dates, breakout.key);
+  expect(updated.get(dates[1])).toMatchObject({
+    timing: { width: 0, passed: false },
+    picks: [],
+  });
   sessions[4].id = 0;
   await expect(service.scan(dates, breakout.key)).rejects.toThrow(
     '缺少已发布的复权行情',
