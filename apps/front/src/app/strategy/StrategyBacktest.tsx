@@ -10,6 +10,7 @@ import { errorMessage } from '@/api/errors';
 import SelectField from '@/components/SelectField';
 import SectorFilter from '@/components/SectorFilter';
 import BacktestReport, { BacktestResult, ChartStock } from './BacktestReport';
+import type { OptimizedProfile } from './optimized';
 import './backtest.css';
 
 const defaults = {
@@ -36,6 +37,7 @@ const entries = choices([['open', '次日开盘'], ['close', '次日收盘']]);
 const cashModes = choices([['skip', '跳过该笔'], ['reduce', '按可用资金缩量']]);
 
 interface Props {
+  profile?: OptimizedProfile;
   date: string;
   initialRange: string | null;
   strategy: string;
@@ -52,12 +54,16 @@ interface Job {
 }
 
 export default function StrategyBacktest({
-  strategy, date, initialRange, sector, onSector, onStock,
+  strategy, profile, date, initialRange, sector, onSector, onStock,
 }: Props) {
   const [range, setRange] = useState(initialRange === '20' || initialRange === '60' ? initialRange : '250');
   const [end, setEnd] = useState(date);
   const [start, setStart] = useState(dayjs(date).subtract(1, 'year').format('YYYY-MM-DD'));
-  const [settings, setSettings] = useState<Settings>(defaults);
+  const preset = profile ? { ...defaults, holding: profile.holding, rank: profile.rank } : defaults;
+  const settingsKey = profile ? strategy : 'original';
+  const [overrides, setOverrides] = useState<Record<string, Settings>>({});
+  const settings = overrides[settingsKey] ?? preset;
+  const setSettings = (value: Settings) => setOverrides((all) => ({ ...all, [settingsKey]: value }));
   const [job, setJob] = useState<Job>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -65,6 +71,7 @@ export default function StrategyBacktest({
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const params = JSON.stringify({
     strategyType: strategy,
+    ...(profile ? { variant: 'optimized' } : {}),
     date: end,
     ...(range === 'custom' ? { startDate: start } : { days: Number(range) }),
     sector,
@@ -101,7 +108,7 @@ export default function StrategyBacktest({
     poll();
   };
 
-  const patch = (fields: Partial<Settings>) => setSettings((s) => ({ ...s, ...fields }));
+  const patch = (fields: Partial<Settings>) => setSettings({ ...settings, ...fields });
   const numeric = (key: NumericKey, label: string, min: number, max: number, precision = 0, step = 1) => (
     <label className="bt-number" htmlFor={`bt-${key}`}>
       <span>{label}</span>
@@ -118,7 +125,7 @@ export default function StrategyBacktest({
     </label>
   );
   const custom = range === 'custom';
-  const changed = !!sector || JSON.stringify(settings) !== JSON.stringify(defaults);
+  const changed = !!sector || JSON.stringify(settings) !== JSON.stringify(preset);
   return (
     <section className="backtest" aria-label="策略回测">
       <div className="bt-controls">
@@ -148,7 +155,9 @@ export default function StrategyBacktest({
             {entries.find((v) => v.value === settings.entry)?.label}
             买入
           </span>
-          <span>{`第 ${settings.holding} 个交易日收盘卖出`}</span>
+          <span>{`${profile?.exit ? '计划' : ''}第 ${settings.holding} 个交易日收盘卖出`}</span>
+          {profile && <span>{profile.priority}</span>}
+          {profile?.exit && <span>动态止盈止损</span>}
           {settings.takeProfit > 0 && <span>{`止盈 ${settings.takeProfit}%`}</span>}
           {settings.stopLoss > 0 && <span>{`止损 ${settings.stopLoss}%`}</span>}
           {sector && <span>已限定板块</span>}
@@ -163,7 +172,7 @@ export default function StrategyBacktest({
             <div className="bt-settings">
               <div className="bt-settings-title">
                 <strong>资金与持仓</strong>
-                <Button size="small" disabled={!changed} onClick={() => { setSettings(defaults); onSector(undefined); }}>恢复默认</Button>
+                <Button size="small" disabled={!changed} onClick={() => { setSettings(preset); onSector(undefined); }}>恢复默认</Button>
               </div>
               <div className="bt-fields">
                 {numeric('capital', '初始资金（元）', 1000, 100000000, 0, 10000)}
@@ -172,7 +181,7 @@ export default function StrategyBacktest({
               </div>
               <strong>买入条件</strong>
               <div className="bt-fields">
-                <SelectField label="候选优先级"><Select value={settings.rank} onChange={(rank) => patch({ rank })} options={ranks} /></SelectField>
+                {profile ? <span>{`候选优先级按${profile.priority}排序`}</span> : <SelectField label="候选优先级"><Select value={settings.rank} onChange={(rank) => patch({ rank })} options={ranks} /></SelectField>}
                 <SelectField label="买入时间"><Select value={settings.entry} onChange={(entry) => patch({ entry })} options={entries} /></SelectField>
                 {numeric('minAmount', '最低成交额（亿元，0 不额外限制）', 0, 1000000, 2, 0.5)}
               </div>
@@ -180,9 +189,10 @@ export default function StrategyBacktest({
               <strong>卖出条件</strong>
               <div className="bt-fields">
                 {numeric('holding', '持有交易日（2 至 60）', 2, 60)}
-                {numeric('takeProfit', '止盈（%，0 关闭）', 0, 1000, 2)}
-                {numeric('stopLoss', '止损（%，0 关闭）', 0, 100, 2)}
+                {!profile?.exit && numeric('takeProfit', '止盈（%，0 关闭）', 0, 1000, 2)}
+                {!profile?.exit && numeric('stopLoss', '止损（%，0 关闭）', 0, 100, 2)}
               </div>
+              {profile?.exit && <p>{`${profile.exit}波动单位按信号日近10日平均振幅计算，限制在2%至6%。`}</p>}
               <p>买入当天计为第 1 日。收盘按含买入费用及分红的持仓成本判断止盈止损，触发后从下一交易日开盘尝试卖出。停牌或跌停时顺延。</p>
               <strong>费用与滑点</strong>
               <div className="bt-fields">
@@ -206,7 +216,10 @@ export default function StrategyBacktest({
       )}
       {error && <Alert type="error" showIcon message={error} action={<Button onClick={run}>重试</Button>} />}
       {job?.result && <BacktestReport result={job.result} onStock={onStock} />}
-      <p className="bt-note">使用各策略的标准选股参数。每次回测从空仓开始，可选 2 至 500 个交易日。按上一交易日总资产等权分配，参考信号日收盘价按百股取整。停牌或涨停时跳过买入，期末持仓按收盘价估值。分红按税前金额计入。日线模拟无法还原排队和部分成交。</p>
+      <p className="bt-note">
+        {profile ? '使用优化版选股、择时和排序规则。' : '使用各策略的标准选股参数。'}
+        每次回测从空仓开始，可选 2 至 500 个交易日。按上一交易日总资产等权分配，参考信号日收盘价按百股取整。停牌或涨停时跳过买入，期末持仓按收盘价估值。分红按税前金额计入。日线模拟无法还原排队和部分成交。
+      </p>
     </section>
   );
 }

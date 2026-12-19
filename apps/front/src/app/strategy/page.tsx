@@ -9,7 +9,7 @@ import {
   useCallback, useEffect, useMemo, useRef, useState,
 } from 'react';
 import {
-  Alert, Button, DatePicker, Grid, Input, Select, Space, Tabs, Tooltip,
+  Alert, Button, DatePicker, Grid, Input, Segmented, Select, Space, Tabs, Tooltip,
 } from 'antd';
 import dayjs from 'dayjs';
 import { useAccount } from '@/auth/Boundary';
@@ -20,6 +20,7 @@ import Table from '@/components/DataTable';
 import Loading from '@/components/Loading';
 import Layout from '@/components/Layout';
 import { EHeaderMenuKey } from '@/components/Layout/enum';
+import request from '@/api/request';
 import { getStrategyList, getStrategyTabsList } from '@/api/services';
 import { NSGetStrategyList, NSGetStrategyTabsList } from '@/api/services.types';
 import { useLatestRequest } from '@/hooks/useLatestRequest';
@@ -35,6 +36,7 @@ import {
 import TurnoverFilter from './TurnoverFilter';
 import CandidateEnvironment from './CandidateEnvironment';
 import StrategyRules from './StrategyRules';
+import { optimizedProfile, selectedProfile, Timing } from './optimized';
 import StockChart from './StockChart';
 import CandidateProfit, { useCandidateProfit } from './CandidateProfit';
 import { useWorkbench } from '../basic/components/workbench';
@@ -62,6 +64,7 @@ function StrategyPage() {
   const needsCandidates = view !== 'performance';
   const { user } = useAccount();
   const savedOptions = useRef<Record<string, typeof trendDefaults>>({});
+  const pendingList = useRef('');
   const [loadedListKey, setLoadedListKey] = useState('');
   const [observation, setObservation] = useState<any>(null);
   const [chartList, setChartList] = useState<any[]>([]);
@@ -76,9 +79,13 @@ function StrategyPage() {
   const linkedCode = /^\d{6}\.(SH|SZ|BJ)$/.test(params.get('code') || '') ? params.get('code') : null;
   const optionKey = JSON.stringify(readStrategyOptions(params));
   const options = useMemo(() => JSON.parse(optionKey), [optionKey]);
-  const hasTurnoverFilter = turnoverStrategies.includes(strategy);
+  const [timing, setTiming] = useState<Timing>();
+  const profile = selectedProfile(strategy, params.get('variant'));
+  const variant = profile ? 'optimized' : 'original';
+  const hasTurnoverFilter = !profile && turnoverStrategies.includes(strategy);
+  const chartOptions = profile ? { ...trendDefaults, variant } : options;
   const minTurnoverRateF = readStrategyTurnover(params, strategy);
-  const listKey = JSON.stringify([date, strategy, sector, optionKey, hasTurnoverFilter ? minTurnoverRateF : null]);
+  const listKey = JSON.stringify([date, strategy, variant, sector, optionKey, hasTurnoverFilter ? minTurnoverRateF : null]);
   const listCurrent = loadedListKey === listKey;
   const loadingCandidates = !loadError && !dateError && (!date || tableLoading || !listCurrent);
   const updateQuery = useCallback((changes: Record<string, string | undefined>) => {
@@ -94,20 +101,35 @@ function StrategyPage() {
     onError: (error) => { setLoadError(errorMessage(error, '策略加载失败')); setTableLoading(false); },
   }), [runTabs, tabsConfig]);
   const getList = useCallback((force = false) => {
-    if (!date || !strategy || !needsCandidates || (!force && loadedListKey === listKey)) return;
-    runLatestRequest({
-      request: () => getStrategyList({
-        date, strategyType: strategy, includeLabels: false, ...(sector ? { sector } : {}), ...(isTrendStrategy(strategy) ? options : {}), ...(hasTurnoverFilter ? { minTurnoverRateF } : {}),
-      }, { ...requestConfig, timeout: 90000 }),
-      onStart: () => { setLoadError(''); setTableLoading(true); },
-      onSuccess: ({ data }) => { setItems(data); setLoadedListKey(listKey); },
+    if (!date || !strategy || !needsCandidates || (!force && !pendingList.current && loadedListKey === listKey)) return;
+    const common = {
+      date, strategyType: strategy, includeLabels: false, sector,
+    };
+    const config = { ...requestConfig, timeout: 90000 };
+    type Selection = { rows: NSGetStrategyList.IRes; timing?: Timing };
+    runLatestRequest<Selection>({
+      request: async () => {
+        if (profile) {
+          const { data } = await request.get<Selection>('/strategy/list', {
+            ...config, params: { ...common, variant: 'optimized', includeTiming: true },
+          });
+          if (!data.timing || !Array.isArray(data.rows)) throw new Error('优化版选股暂不可用');
+          return data;
+        }
+        const { data } = await getStrategyList({
+          ...common, ...(isTrendStrategy(strategy) ? options : {}), ...(hasTurnoverFilter ? { minTurnoverRateF } : {}),
+        }, config);
+        return { rows: data };
+      },
+      onStart: () => { pendingList.current = listKey; setLoadError(''); setTableLoading(true); setTiming(undefined); },
+      onSuccess: ({ rows, timing: gate }) => { setItems(rows); setTiming(gate); setLoadedListKey(listKey); },
       onError: (error) => { setItems([]); setLoadedListKey(listKey); setLoadError(errorMessage(error, '策略加载失败，请重试')); },
-      onFinally: () => setTableLoading(false),
+      onFinally: () => { pendingList.current = ''; setTableLoading(false); },
     });
-  }, [date, strategy, sector, options, requestConfig, runLatestRequest, needsCandidates, listKey, loadedListKey, hasTurnoverFilter, minTurnoverRateF]);
+  }, [date, strategy, profile, sector, options, requestConfig, runLatestRequest, needsCandidates, listKey, loadedListKey, hasTurnoverFilter, minTurnoverRateF]);
   useEffect(() => { getTabs(); }, [getTabs]);
   useEffect(() => { getList(); }, [getList]);
-  useEffect(() => { setSelectedStock(null); setObservation(null); }, [listKey]);
+  useEffect(() => { setSelectedStock(null); setObservation(null); visibleRows.current = []; }, [listKey]);
   useEffect(() => {
     if (date && strategy && (!params.get('date') || !params.get('strategyType'))) updateQuery({});
   }, [date, strategy, params, updateQuery]);
@@ -131,13 +153,20 @@ function StrategyPage() {
   const switchStrategy = (key: string) => {
     savedOptions.current[strategy] = options;
     updateQuery({
-      ...writeStrategyOptions(savedOptions.current[key]), strategyType: key, view: needsCandidates ? 'candidates' : 'performance', code: undefined,
+      ...writeStrategyOptions(savedOptions.current[key]),
+      strategyType: key,
+      variant: profile && optimizedProfile(key) ? 'optimized' : undefined,
+      view: needsCandidates ? 'candidates' : 'performance',
+      code: undefined,
     });
   };
   useEffect(() => {
     if (params.get('view') === 'popularity' && date && allowedPath(user, '/analysis/senti')) window.location.replace(`/analysis/senti/?date=${date}&scope=all&view=popularity${linkedCode ? `&code=${linkedCode}` : ''}#popularity`);
   }, [params, date, user, linkedCode]);
   const columns = [
+    ...(profile ? [{
+      title: '优先序', key: 'signalRank', width: 78, fixed: 'left' as const, dataIndex: 'signalRank',
+    }] : []),
     ...strategyColumns.slice(0, 1).map((column) => ({
       ...column,
       fixed: 'left' as const,
@@ -149,6 +178,12 @@ function StrategyPage() {
     {
       title: '风险提示', key: 'risks', width: 260, render: (_: any, row: any) => <CandidateRisk base={riskState.data} state={candidateRisks} code={row.tsCode} name={row.name} date={date} />,
     },
+    ...(profile?.rank === 'volumeMultiple' ? [{
+      title: '当日成交量／前5日均量',
+      key: 'signalVolumeMultiple',
+      width: 185,
+      render: (_: unknown, row: any) => (row.signalVolumeMultiple == null ? '—' : `${row.signalVolumeMultiple.toFixed(2)}倍`),
+    }] : []),
     ...trendColumns(strategy),
     ...strategyColumns.slice(1).filter((column) => visibleColumns.includes(String(column.key))),
   ];
@@ -160,9 +195,21 @@ function StrategyPage() {
         {loadError && (needsCandidates || !navList.length) && <Alert type="error" message={loadError} showIcon action={<Button onClick={() => { if (navList.length) getList(true); else getTabs(); }}>重试</Button>} />}
         <Tabs size={screens.md ? 'middle' : 'small'} activeKey={strategy} items={navList} onChange={switchStrategy} />
         <div className="strategy-filter-stack">
-          <StrategyRules key={strategy} strategy={strategy} options={view === 'performance' ? trendDefaults : options} minTurnoverRateF={view === 'performance' ? 5 : minTurnoverRateF} />
+          {optimizedProfile(strategy) && (
+            <Space wrap>
+              <strong>策略版本</strong>
+              <Segmented
+                aria-label="策略版本"
+                value={variant}
+                options={[{ label: '原版', value: 'original' }, { label: strategy === 'volumeBreakout' ? '优化版 B' : '优化版', value: 'optimized' }]}
+                onChange={(value) => updateQuery({ variant: value === 'optimized' ? value : undefined, code: undefined })}
+              />
+              {profile && <span className="strategy-caption">{`${profile.name}默认计划持有${profile.holding}日，${profile.exit ? '动态止盈止损' : '到期收盘卖出'}`}</span>}
+            </Space>
+          )}
+          <StrategyRules key={strategy + variant} profile={profile} strategy={strategy} options={view === 'performance' || profile ? trendDefaults : options} minTurnoverRateF={view === 'performance' ? 5 : minTurnoverRateF} />
           {hasTurnoverFilter && view !== 'performance' && <TurnoverFilter key={`${strategy}-${minTurnoverRateF}`} value={minTurnoverRateF} onChange={(value) => updateQuery({ [turnoverQueryKey(strategy)]: String(value), code: undefined })} />}
-          {isTrendStrategy(strategy) && view !== 'performance' && <TrendParameters key={`${strategy}-${optionKey}`} strategy={strategy} value={options} onChange={(value) => updateQuery({ ...writeStrategyOptions(value), code: undefined })} />}
+          {!profile && isTrendStrategy(strategy) && view !== 'performance' && <TrendParameters key={`${strategy}-${optionKey}`} strategy={strategy} value={options} onChange={(value) => updateQuery({ ...writeStrategyOptions(value), code: undefined })} />}
           {needsCandidates && (
           <Space size={[24, 12]} wrap>
             <Space>
@@ -173,6 +220,22 @@ function StrategyPage() {
           </Space>
           )}
         </div>
+        {profile && needsCandidates && listCurrent && timing && (
+          <Alert
+            className="mb-16"
+            showIcon
+            type={timing.passed ? 'success' : 'info'}
+            message={(
+              <Space wrap>
+                <strong>{timing.passed ? '择时通过' : '择时未通过，今日不开新仓'}</strong>
+                <span>{`市场宽度 ${timing.width.toFixed(2)}%`}</span>
+                {timing.index != null && <span>{`上证 ${timing.index.toFixed(2)}，10日均线 ${timing.ma10?.toFixed(2)}`}</span>}
+                {timing.votes != null && <span>{`情绪指标 ${timing.votes}/5，昨日涨停股今日涨幅中位数 ${timing.premium == null ? '暂无' : `${timing.premium.toFixed(2)}%`}`}</span>}
+                {timing.reasons.map((reason) => <span key={reason}>{reason}</span>)}
+              </Space>
+            )}
+          />
+        )}
         {needsCandidates && <CandidateEnvironment date={date} />}
         <div className="strategy-view-toolbar">
           <Tabs activeKey={view} onChange={(key) => updateQuery({ view: key })} items={[{ key: 'candidates', label: '候选列表' }, { key: 'comparison', label: '横向比较' }, { key: 'performance', label: '策略回测' }]} />
@@ -198,13 +261,14 @@ function StrategyPage() {
           {linkedCode && <Alert className="mb-16" type="info" message={`定位股票 ${linkedCode}`} action={<Button onClick={() => updateQuery({ code: undefined })}>显示全部</Button>} />}
           {view === 'candidates' && (loadingCandidates ? <Loading height={240} /> : (
             <Table
+              key={strategy + variant}
               rootClassName="strategy-table"
               rowKey="tsCode"
               dataSource={decorated}
               columns={columns}
               bordered
               bottomSpacing={8}
-              locale={{ emptyText: loadError || (keyword || linkedCode ? '当前筛选中未找到该股票' : '当前条件没有符合的股票') }}
+              locale={{ emptyText: loadError || (profile && timing && !timing.passed && '市场条件未达到开仓要求') || (keyword || linkedCode ? '当前筛选中未找到该股票' : '当前条件没有符合的股票') }}
               scroll={{ x: 'max-content' }}
               onChange={(_pagination, _filters, _sorter, extra) => { visibleRows.current = extra.currentDataSource; }}
               pagination={false}
@@ -217,6 +281,7 @@ function StrategyPage() {
         <div hidden={view !== 'comparison'}><CandidateComparison loadingCandidates={loadingCandidates} date={date} allCandidates={tableLoading || !listCurrent ? [] : items} candidates={tableLoading ? [] : decorated} active={view === 'comparison'} strategies={navList} onStock={openStock} /></div>
         {!needsCandidates && !!strategy && !!date && (
           <StrategyBacktest
+            profile={profile}
             strategy={strategy}
             date={date}
             sector={sector}
@@ -225,8 +290,8 @@ function StrategyPage() {
             onStock={(row, rows) => { setChartList(rows); setObservation(row); }}
           />
         )}
-        <StockChart navigation={chartList} onNavigate={setSelectedStock} stock={selectedStock} date={date} strategy={strategy} options={{ ...options, ...(hasTurnoverFilter ? { minTurnoverRateF } : {}) }} onClose={() => setSelectedStock(null)} />
-        <StockChart navigation={chartList} onNavigate={setObservation} stock={observation} date={observation?.date || date} strategy={strategy} options={trendDefaults} onClose={() => setObservation(null)} />
+        <StockChart navigation={chartList} onNavigate={setSelectedStock} stock={selectedStock} date={date} strategy={strategy} options={{ ...chartOptions, ...(hasTurnoverFilter ? { minTurnoverRateF } : {}) }} onClose={() => setSelectedStock(null)} />
+        <StockChart navigation={chartList} onNavigate={setObservation} stock={observation} date={observation?.date || date} strategy={strategy} options={profile ? chartOptions : trendDefaults} onClose={() => setObservation(null)} />
       </div>
     </Layout>
   );

@@ -16,6 +16,7 @@ import { TrendService } from './trend.service';
 import { TREND_KEYS, TrendKey, TREND_DEFAULTS } from './trend-rules';
 import { StrategyCacheService } from './strategy-cache.service';
 import { StrategyReadService } from './strategy-read.service';
+import { OptimizedStrategyService } from './optimized.service';
 import { InsightService } from './insight.service';
 
 @Injectable()
@@ -28,6 +29,7 @@ export class StrategyService {
     @Optional() private cache?: StrategyCacheService,
     @Optional() private reads?: StrategyReadService,
     @Optional() private insights?: InsightService,
+    @Optional() private optimized?: OptimizedStrategyService,
   ) {}
 
   private logger = new Logger(StrategyService.name);
@@ -230,7 +232,9 @@ export class StrategyService {
    * 策略选股结果列表
    */
   async list(dto: StrategyListQueryDto) {
-    const { sector, date, strategyType } = dto;
+    if (dto.variant === 'optimized')
+      return (await this.optimizedSelection(dto)).rows;
+    const { date, strategyType } = dto;
     const parameters: StrategyListQueryDto = TREND_KEYS.includes(
       strategyType as TrendKey,
     )
@@ -250,11 +254,32 @@ export class StrategyService {
       parameters.volumeDays = TREND_DEFAULTS.volumeDays;
       parameters.volumeMultiple = TREND_DEFAULTS.volumeMultiple;
     }
-    let rows = this.cache
+    const rows = this.cache
       ? await this.cache.read(date, parameters, () =>
           this.candidates(parameters),
         )
       : await this.candidates(parameters);
+    return this.decorate(rows, dto);
+  }
+
+  async optimizedSelection(dto: StrategyListQueryDto) {
+    if (!this.optimized) throw new Error('优化版策略模块尚未启用');
+    const { rows, timing } = await this.optimized.candidates(
+      dto.date,
+      dto.strategyType,
+      dto.sector,
+    );
+    // Already filtered against the historical snapshot, before assigning ranks.
+    const filtered = await this.decorate(rows, { ...dto, sector: undefined });
+    return {
+      timing,
+      rows: filtered.map((r, i) => ({ ...r, signalRank: i + 1 })),
+    };
+  }
+
+  private async decorate(candidates: DailyEntity[], dto: StrategyListQueryDto) {
+    const { sector, date } = dto;
+    let rows = candidates;
     if (sector) {
       const members = await sectorFilterCodes(this.sectors, sector, date);
       rows = rows.filter((row) => members.has(row.tsCode));

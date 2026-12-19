@@ -3,9 +3,11 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Optional,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { createHash } from 'node:crypto';
+import { historicalSectorCodes } from '../../analysis/market/sector.utils';
 import { SectorService } from '../../analysis/market/sector.service';
 import { DailyService } from '../../source/daily/daily.service';
 import { StockIdentityService } from '../../source/stock/stock-identity.service';
@@ -13,6 +15,8 @@ import { latestSyncDate } from '../../daily-task/sync.utils';
 import { InsightService } from '../insight.service';
 import { TrendService } from '../trend.service';
 import { TREND_KEYS, TrendKey } from '../trend-rules';
+import { OptimizedStrategyService } from '../optimized.service';
+import { requireProfile } from '../optimized-rules';
 import { BacktestDto, Replay } from './backtest.dto';
 
 type Progress = (stage: string, percent: number) => void;
@@ -51,15 +55,20 @@ export function rankCandidates(
   rows: Map<string, Quote>,
   q: BacktestDto,
 ) {
-  const ranking = (code: string) =>
-    Number(rows.get(code)![q.rank] ?? -Infinity);
-  return [...new Set(codes)]
-    .filter((c) => {
-      const row = rows.get(c);
-      if (!row || !(Number(row.close) > 0 && Number(row.volume) > 0))
-        throw new ConflictException(`信号股 ${c} 缺少有效行情，请补齐后重试`);
-      return Number(row.amount) >= Math.round(q.minAmount * 100000);
-    })
+  const { rank } = q;
+  const selected = [...new Set(codes)].filter((c) => {
+    const row = rows.get(c);
+    if (!row || !(Number(row.close) > 0 && Number(row.volume) > 0))
+      throw new ConflictException(`信号股 ${c} 缺少有效行情，请补齐后重试`);
+    return Number(row.amount) >= Math.round(q.minAmount * 100000);
+  });
+  // Optimized signals arrive ordered by the shared signal-day scorer. Filtering
+  // sectors or minimum amounts must keep that order, then apply the position cap.
+  if (q.variant === 'optimized') return selected.slice(0, q.positions);
+  if (rank === 'lowChange' || rank === 'volumeMultiple')
+    throw new BadRequestException('原版不支持该排序');
+  const ranking = (code: string) => Number(rows.get(code)![rank] ?? -Infinity);
+  return selected
     .sort((a, b) => ranking(b) - ranking(a) || a.localeCompare(b))
     .slice(0, q.positions);
 }
@@ -76,6 +85,7 @@ export class BacktestDataService {
     private daily: DailyService,
     private identity: StockIdentityService,
     private sectors: SectorService,
+    @Optional() private optimized?: OptimizedStrategyService,
   ) {}
 
   private async calendar(q: BacktestDto) {
@@ -217,7 +227,28 @@ export class BacktestDataService {
     await this.identity.assertReady(
       days.length < 3 ? [previous, ...days] : days,
     );
-    const signals = await this.signals(days, calendar, q, version, progress);
+    const profile =
+      q.variant === 'optimized' ? requireProfile(q.strategyType) : undefined;
+    if (profile && !this.optimized)
+      throw new ConflictException('优化版策略模块尚未启用');
+    const optimized = profile
+      ? await this.optimized!.scan(days, profile.key, progress)
+      : undefined;
+    const volatilityBps: NonNullable<Replay['volatilityBps']> = {};
+    const signals = optimized
+      ? new Map<string, string[]>()
+      : await this.signals(days, calendar, q, version, progress);
+    if (optimized)
+      for (const [day, session] of optimized) {
+        signals.set(
+          day,
+          session.picks.map((p) => p.code),
+        );
+        if (profile?.exit)
+          volatilityBps[day] = Object.fromEntries(
+            session.picks.map((p) => [p.code, p.volatilityBps]),
+          );
+      }
     const mapping: { oldCode: string; newCode: string }[] = await this.db.query(
       'SELECT old_code oldCode,new_code newCode FROM t_source_bse_mapping',
     );
@@ -236,12 +267,12 @@ export class BacktestDataService {
       );
       let candidates = signals.get(day)!.map(canonical);
       if (q.sector) {
-        const [snapshot] = await this.sectors.snapshots(day, q.sector);
-        if (!snapshot || snapshot.asOf > day)
-          throw new ConflictException(
-            `${day} 无可用的历史板块成分，请取消板块限制或缩短区间`,
-          );
-        const members = new Set(snapshot.members.map((m) => canonical(m.code)));
+        const members = await historicalSectorCodes(
+          this.sectors,
+          day,
+          q.sector,
+          canonical,
+        );
         candidates = candidates.filter((c) => members.has(c));
       }
       signalCount += candidates.length;
@@ -308,6 +339,7 @@ export class BacktestDataService {
       prices,
       codes: Object.keys(names),
       actions: {},
+      ...(profile?.exit ? { dynamicExit: profile.exit, volatilityBps } : {}),
     };
     return { input, names, benchmark, signalCount };
   }
