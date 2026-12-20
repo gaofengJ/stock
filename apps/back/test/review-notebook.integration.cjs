@@ -23,6 +23,13 @@ module.exports = async ({ db, inject, admin, user }) => {
   assert.equal(r.json().data.revision, 2);
   assert.equal(r.json().data.versions.length, 2);
   assert.equal((await inject('GET', `/review/notebook?date=${date}&revision=1`, undefined, admin)).json().data.content.private.execution, 'PRIVATE_SENTINEL');
+  const observations = '/review/notebook/observations?date=2026-09-29';
+  assert.equal((await inject('GET', observations)).statusCode, 401);
+  assert.equal((await inject('GET', observations, undefined, user)).statusCode, 403);
+  assert.equal((await inject('GET', observations + '&owner=18', undefined, admin)).statusCode, 400);
+  const checks = await inject('GET', observations, undefined, admin);
+  assert.equal(checks.headers['cache-control'], 'no-store');
+  assert.deepEqual(checks.json().data, {date: '2026-09-29', sourceDate: date, revision: 2, items: []});
   const service = new NotebookService(db);
   await service.save(user.user.id, { date: '2026-09-27', revision: 0, content: JSON.stringify({ private: { execution: 'OTHER_OWNER' }, public: {} }) });
   assert.equal((await service.read(admin.user.id, '2026-09-27')).revision, 0);

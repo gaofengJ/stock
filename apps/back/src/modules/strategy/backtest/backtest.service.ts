@@ -208,8 +208,23 @@ export class BacktestService {
     for (let i = 0; i < 8; i += 1) {
       progress(i ? '正在核对权息和资金变化' : '正在运行 RQAlpha', 86 + i);
       const frame = await this.engine.run(input);
-      if (!('missing' in frame))
+      if (!('missing' in frame)) {
+        // RQAlpha can carry a stale mark through a missing bar. Only explicit
+        // suspension bars may do that. Verify overnight holdings even on exit days.
+        for (const [index, day] of input.days.entries()) {
+          const current = frame.daily[index];
+          if (current?.date !== day || !current.positions)
+            throw new ConflictException(`${day} 缺少持仓快照，无法可靠估值`);
+          const prior = frame.daily[index - 1]?.positions || {};
+          for (const code of Object.keys({ ...prior, ...current.positions })) {
+            if (!input.prices[day][code])
+              throw new ConflictException(
+                `${day} 缺少 ${code} 日线，无法可靠估值`,
+              );
+          }
+        }
         return { ...frame, options: q, names, benchmark, signalCount };
+      }
       progress(`正在核实 ${frame.missing.length} 条持仓权息记录`, 87 + i);
       input.actions = await this.addActions(input, frame.missing);
     }

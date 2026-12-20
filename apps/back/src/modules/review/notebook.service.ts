@@ -72,6 +72,77 @@ export class NotebookService {
       .map(({ date, revision, updatedAt }) => ({ date, revision, updatedAt }));
   }
 
+  // Keep quote availability independent from loading and saving private notes.
+  async observations(owner: number, date: string) {
+    const [previous] = await this.db.query<
+      (StoredObservations & NotebookDate)[]
+    >(
+      `SELECT trade_date date,revision,${observationFields} FROM t_review_notebook
+       WHERE user_id=? AND trade_date<? ORDER BY trade_date DESC LIMIT 1`,
+      [owner, date],
+    );
+    const codes = savedObservations(previous).map((row) => row.tsCode);
+    const result = {
+      date,
+      sourceDate: previous?.date,
+      revision: previous?.revision,
+    };
+    if (!codes.length) return { ...result, items: [] };
+    const rows = await this.db.query<
+      {
+        tsCode: string;
+        day: string;
+        sessionIndex: number;
+        close: string;
+        high: string;
+        volume: string;
+        pct: string | null;
+      }[]
+    >(
+      `SELECT d.ts_code tsCode, DATE_FORMAT(d.trade_date,'%Y-%m-%d') day,
+       c.sessionIndex, d.close, d.high, d.vol volume, d.pct_chg pct FROM t_source_daily d
+       JOIN (SELECT cal_date, ROW_NUMBER() OVER (ORDER BY cal_date DESC) sessionIndex
+             FROM (SELECT cal_date FROM t_source_trade_cal WHERE is_open=1 AND cal_date<=?
+                   ORDER BY cal_date DESC LIMIT 6) recent) c ON c.cal_date=d.trade_date
+       JOIN t_sync_run r ON r.trade_date=c.cal_date AND r.task='daily' AND r.status='success'
+       WHERE d.ts_code IN (?) AND NOT EXISTS (SELECT 1 FROM t_sync_day_policy p WHERE p.trade_date=c.cal_date)
+       ORDER BY d.trade_date DESC`,
+      [date, codes],
+    );
+    const grouped = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const list = grouped.get(row.tsCode) || [];
+      list.push(row);
+      grouped.set(row.tsCode, list);
+    }
+    const items = [...grouped].flatMap(([tsCode, bars]) => {
+      const [today, ...history] = bars;
+      if (
+        today.day !== date ||
+        !(Number(today.volume) > 0 && Number(today.close) > 0)
+      )
+        return [];
+      const complete =
+        history.length === 5 && history.every((r) => Number(r.volume) > 0);
+      const total = history.reduce((n, r) => n + Number(r.volume), 0);
+      return [
+        {
+          tsCode,
+          close: Number(today.close),
+          pct: today.pct == null ? null : Number(today.pct),
+          priorHigh:
+            Number(history[0]?.sessionIndex) === 2 &&
+            Number(history[0].high) > 0 &&
+            Number(history[0].volume) > 0
+              ? Number(history[0].high)
+              : null,
+          volumeRatio: complete ? (Number(today.volume) * 5) / total : null,
+        },
+      ];
+    });
+    return { ...result, items };
+  }
+
   private async validateAdditions(
     owner: number,
     dto: NotebookSaveDto,

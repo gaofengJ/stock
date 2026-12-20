@@ -301,8 +301,14 @@ export class BacktestDataService {
       // Fetch only potential positions. Carry blocked exits until a tradable closing auction.
       for (const [c, expiry] of needed) {
         const row = rows.get(c);
-        if (!row)
-          throw new ConflictException(`${day} 缺少 ${c} 日线，无法可靠估值`);
+        if (!row) {
+          // A ranked signal still needs a quote on its possible entry day.
+          // Later gaps matter only if the simulation actually held the stock.
+          if (top[i - 1]?.includes(c))
+            throw new ConflictException(`${day} 缺少 ${c} 日线，无法可靠估值`);
+          needed.delete(c);
+          continue;
+        }
         const r = tuple(row);
         const suspended = [
           row.open,

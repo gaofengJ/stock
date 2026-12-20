@@ -15,7 +15,7 @@ import { allowedPath } from '@/auth/client';
 
 interface Environment { date: string; market: MarketStats | null; breadth: MarketBreadth | null }
 
-export default function CandidateEnvironment({ date, reviewLink }: { date: string; reviewLink?: React.ReactNode }) {
+export default function CandidateEnvironment({ date, reviewLink, onCite }: { date: string; reviewLink?: React.ReactNode; onCite?: (fact: string) => void }) {
   const [data, setData] = useState<Environment | null>(null);
   const [error, setError] = useState(''); const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(false); const { user } = useAccount();
@@ -51,6 +51,7 @@ export default function CandidateEnvironment({ date, reviewLink }: { date: strin
       },
     ] : []),
   ];
+  const fact = metrics.filter((metric) => metric.value != null).map((metric) => `${metric.label} ${numberText(metric.value, metric.digits)} ${metric.unit}`).join('，');
   return (
     <Card
       size="small"
@@ -85,6 +86,7 @@ export default function CandidateEnvironment({ date, reviewLink }: { date: strin
           ))}
         </div>
       )}
+      {onCite && !error && !loading && fact && <Button size="small" type="link" onClick={() => onCite(`${fact}。`)}>引用到市场判断</Button>}
     </Card>
   );
 }

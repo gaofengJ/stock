@@ -14,7 +14,7 @@ type Frame =
   | { missing: [string, string][] }
   | {
       engine: string;
-      daily: unknown[];
+      daily: { date: string; positions: Record<string, number> }[];
       trades: unknown[];
       summary: object;
       skips: unknown[];

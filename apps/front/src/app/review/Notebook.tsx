@@ -26,6 +26,7 @@ import {
 } from './workspace-contract';
 import NotebookHistory, { NotebookSnapshot, PreviousObservations, useNotebookDates } from './NotebookHistory';
 import StoredImages from './StoredImages';
+import type { BriefFacts } from './ReviewBrief';
 import ReviewMarketFacts from './ReviewMarketFacts';
 import InvestmentCalendar from '../basic/components/InvestmentCalendar';
 import { Materials, emptyMaterials, validateMaterials } from './materials-contract';
@@ -40,28 +41,44 @@ import {
   capturePlatform, captureSources, currentPlatformImages, mergePlatformImages, missingPlatformImages,
 } from './platform-images';
 import './notebook.css';
+import './desk.css';
 
+const ReviewBrief = dynamic(() => import('./ReviewBrief'), { ssr: false });
 const ArticleEditor = dynamic(() => import('./ArticleEditor'), { ssr: false });
 
-const recordStages = [
-  {
-    id: 'market', title: '市场判断', keys: ['marketJudgment', 'themes'],
-  },
-  {
-    id: 'candidates', title: '观察股票', keys: [],
-  },
-  {
-    id: 'execution', title: '当日总结', keys: ['lesson'],
-  },
-];
+export interface DeskPanels {
+  hasPicks: boolean;
+  market: ReactNode;
+  judgement: ReactNode;
+  summary: ReactNode;
+}
+
+// Position against the actual scroll area. A fixed pixel offset misses wrapped
+// toolbars and scrollIntoView can leave a focused textarea behind the toolbar.
+function jumpTo(id: string) {
+  const target = document.getElementById(id);
+  if (!target) return;
+  const field = target.closest('.notebook-field') || target;
+  const notes = target.closest<HTMLElement>('.desk-notes');
+  const page = target.closest<HTMLElement>('.platform-content');
+  const toolbar = page?.querySelector<HTMLElement>('.notebook-toolbar');
+  if (target instanceof HTMLTextAreaElement) target.focus({ preventScroll: true });
+  if (notes && getComputedStyle(notes).overflowY === 'auto') {
+    notes.scrollTop += field.getBoundingClientRect().top - notes.getBoundingClientRect().top - 8;
+    if (notes.getBoundingClientRect().top < (toolbar?.getBoundingClientRect().bottom || 0)) page?.scrollTo({ top: 0 });
+  } else if (page && toolbar) {
+    page.scrollTop += field.getBoundingClientRect().top - page.getBoundingClientRect().top - toolbar.offsetHeight - 16;
+  }
+}
 
 type Snapshot = NotebookSnapshot;
 interface NotebookTools {
+  panels: DeskPanels;
   capture: (text: string) => void;
   generation: number; refresh: number; savedDraft?: WatchDraft;
   onDraft: (draft: WatchDraft) => void; items: CollectedItem[];
   onInclude: (id: string, checked: boolean) => void;
-  previous?: (ineligible: (code: string) => string) => ReactNode;
+  previous?: (ineligible: (code: string) => string, carry: (value: WatchDraft) => void) => ReactNode;
 }
 export default function Notebook({
   date, dateControl, renderTools = () => null, onDirty, mode = 'record',
@@ -69,17 +86,18 @@ export default function Notebook({
   mode?: 'record' | 'publish'; date: string; dateControl?: (saved: Set<string>) => ReactNode;
   renderTools?: (tools: NotebookTools) => ReactNode; onDirty: (value: boolean) => void;
 }) {
+  const [brief, setBrief] = useState<BriefFacts>();
   const [sourceField, setSourceField] = useState('');
   const publishing = mode === 'publish' && !sourceField;
   const switchView = (view: string) => {
+    document.querySelector('.platform-content')?.scrollTo({ top: 0 });
     setSourceField('');
     const url = new URL(window.location.href);
     url.searchParams.set('view', view); url.searchParams.delete('aiTask');
     window.history.pushState(null, '', url);
   };
-  useEffect(() => { if (sourceField) document.getElementById(`note-${sourceField}`)?.focus(); }, [sourceField]);
+  useEffect(() => { if (sourceField) jumpTo(`note-${sourceField}`); }, [sourceField]);
 
-  const stages = publishing ? [] : recordStages;
   const { user } = useAccount(); const owner = user!.id; const router = useRouter();
   const inbox = useCollection(owner, date);
   const [removedItem, setRemovedItem] = useState<CollectedItem | null>(null);
@@ -233,7 +251,9 @@ export default function Notebook({
   }, []);
   const storedImages = content.article?.images.some((image) => image.data.startsWith('review-asset:'));
   let visibleStatus = status;
-  if (dirty) visibleStatus = persistedEdit === editCounter.current ? '本机草稿已保存，等待同步' : '有未同步的修改';
+  if (dirty) visibleStatus = persistedEdit === editCounter.current ? '已存本机，点击保存同步到服务器' : '有未同步的修改';
+  if (researchBusy) visibleStatus = status;
+  if (busy) visibleStatus = '正在保存到服务器…';
   let viewAction = content.article?.body ? '查看成稿' : '制作图文';
   if (publishing) viewAction = '返回当日记录';
   if (sourceField) viewAction = '返回核稿';
@@ -283,16 +303,32 @@ export default function Notebook({
     return (
       <div className="notebook-field" key={key}>
         <label htmlFor={`note-${key}`}>{key === 'lesson' ? '经验与反思' : field[1]}</label>
-        <Input.TextArea id={`note-${key}`} disabled={!snapshot} value={content.private[key]} placeholder={key === 'lesson' ? '记录今天的经验、反思或待核实事项' : field[2]} autoSize={{ minRows: key === 'lesson' ? 4 : 2 }} maxLength={4000} onChange={(e) => change(key, e.target.value)} />
+        <Input.TextArea id={`note-${key}`} disabled={!snapshot} value={content.private[key]} placeholder={key === 'lesson' ? '记录今天的经验、反思或待核实事项' : field[2]} autoSize={{ minRows: key === 'marketJudgment' ? 3 : 2 }} maxLength={4000} onChange={(e) => change(key, e.target.value)} />
       </div>
     );
   };
-  const goToRecordStage = (id: string) => {
-    const panel = document.getElementById(`evening-${id}`);
-    panel?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    panel?.querySelector<HTMLElement>('textarea:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true });
-  };
+  const [citation, setCitation] = useState('');
+  const cite = useCallback((key: 'marketJudgment' | 'themes', text: string) => {
+    const before = current.current.private[key] || '';
+    const next = [before, text].filter(Boolean).join('\n');
+    if (before.split('\n').includes(text)) setCitation('这条数据已在笔记中');
+    else if (next.length > 4000) setCitation('加上这条数据将超过 4000 字，请先精简笔记');
+    else {
+      changed({ ...current.current, private: { ...current.current.private, [key]: next } });
+      setCitation(key === 'themes' ? '已写入题材观察' : '已写入市场判断');
+    }
+    requestAnimationFrame(() => {
+      const field = document.getElementById(`note-${key}`) as HTMLTextAreaElement | null;
+      field?.focus({ preventScroll: true });
+      field?.setSelectionRange(field.value.length, field.value.length);
+      const notes = field?.closest<HTMLElement>('.desk-notes');
+      const bounds = field?.getBoundingClientRect();
+      if (bounds && (bounds.top < (document.querySelector('.notebook-toolbar')?.getBoundingClientRect().bottom || 0)
+        || bounds.bottom > Math.min(window.innerHeight, notes?.getBoundingClientRect().bottom || Infinity))) jumpTo(`note-${key}`);
+    });
+  }, [changed]);
   const allItems = content.workspace?.items || [];
+  const hasPicks = !!snapshot?.previous && !!(snapshot.previous.content.workspace?.draft || legacyDraft(snapshot.previous.content.private.toolEvidence)).selected.length;
   const archiveFields = internalFields.filter(([key]) => !['marketJudgment', 'themes', 'lesson', 'execution', 'yesterday'].includes(key) && content.private[key]?.trim());
   const hasArchive = archiveFields.length || Object.values(content.public).some(Boolean) || (!isPersonalAiOwner(user) && content.article);
   const includeItem = (id: string, checked: boolean) => {
@@ -326,8 +362,9 @@ export default function Notebook({
       <div className="notebook-toolbar">
         <div className="notebook-toolbar-main">
           <div className="notebook-save-status">
+            <h1>{publishing ? '图文复盘' : '每日复盘'}</h1>
             {dateControl?.(new Set(allDates.dates.map((row) => row.date))) || <strong>{date}</strong>}
-            <span role="status">{researchBusy ? status : visibleStatus}</span>
+            <span role="status">{visibleStatus}</span>
           </div>
           <Space wrap size={12} className="notebook-toolbar-actions">
             {isPersonalAiOwner(user) && (
@@ -355,54 +392,73 @@ export default function Notebook({
             <Button type="primary" aria-label="保存复盘" aria-busy={busy} disabled={!dirty || busy || researchBusy} loading={busy} onClick={save}>保存复盘</Button>
           </Space>
         </div>
-        <nav className="notebook-flow" aria-label={publishing ? '图文操作' : '复盘记录'}>
-          {stages.map((stage) => <Button key={stage.id} onClick={() => document.getElementById(`evening-${stage.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{stage.title}</Button>)}
-        </nav>
+        {!publishing && snapshot && (
+          <nav className="desk-shortcuts" aria-label="复盘记录">
+            {[['review-market', '看市场'], ['note-marketJudgment', '写判断'], ['desk-picker', '选股票'], ...(snapshot.previous ? [['desk-last', '核对上次']] : []), ['review-plan', '看名单']].map(([id, label]) => (
+              <Button
+                size="small"
+                key={id}
+                onClick={() => jumpTo(id)}
+              >
+                {label}
+              </Button>
+            ))}
+          </nav>
+        )}
       </div>
       {localError && <Alert type="error" message={localError} />}
       {error && <Alert type="warning" message={error} action={(!snapshot || conflict) && <Button disabled={busy} onClick={async () => { try { if (conflict) await persist(); setAttempt((x) => x + 1); } catch { /* Keep editing if local storage failed. */ } }}>{conflict ? '读取新版并核对草稿' : '重新读取'}</Button>} />}
       {evidenceError && evidenceError !== error && <Alert type="warning" message={evidenceError} />}
-      {!publishing && snapshot && <NotebookHistory snapshot={snapshot} allDates={allDates} />}
-      <div className="notebook-stages">
-        {stages.map((stage) => (
-          <Card id={`evening-${stage.id}`} key={stage.id} title={stage.title}>
-            {stage.id === 'market' && <ReviewMarketFacts key={date} date={date} />}
-            {stage.id === 'candidates' && snapshot && (
-              <div className="notebook-tools">
-                {renderTools({
-                  capture: captureCandidates,
-                  generation: snapshot.generation || 0,
-                  refresh: sourceRefresh,
-                  savedDraft: content.workspace?.draft,
-                  onDraft: changeDraft,
-                  items: allItems,
-                  onInclude: includeItem,
-                  previous: snapshot.previous || content.private.yesterday ? (ineligible) => (
-                    <PreviousObservations
-                      previous={snapshot.previous}
-                      draft={content.workspace?.draft || emptyWorkspace().draft}
-                      verification={content.private.yesterday || ''}
-                      onVerify={(value) => change('yesterday', value)}
-                      onCopy={changeDraft}
-                      ineligible={ineligible}
-                    />
-                  ) : undefined,
-                })}
+      {!publishing && snapshot && renderTools({
+        capture: captureCandidates,
+        generation: snapshot.generation || 0,
+        refresh: sourceRefresh,
+        savedDraft: content.workspace?.draft,
+        onDraft: changeDraft,
+        items: allItems,
+        onInclude: includeItem,
+        panels: {
+          hasPicks,
+          market: <ReviewMarketFacts date={date} onCite={cite} onBrief={isPersonalAiOwner(user) ? setBrief : undefined} />,
+          judgement: (
+            <section className="desk-writing">
+              <div className="desk-row">
+                <h2>我的复盘</h2>
+                <div className="desk-links">
+                  {snapshot.previous && <Button size="small" type="text" onClick={() => jumpTo('desk-last')}>核对上次</Button>}
+                  <Button size="small" type="text" onClick={() => jumpTo('review-plan')}>{`观察名单 ${content.workspace?.draft.selected.length || 0}`}</Button>
+                  <Button size="small" type="text" onClick={() => jumpTo('note-lesson')}>写总结</Button>
+                </div>
               </div>
-            )}
-            {stage.keys.map(renderField)}
-            {stage.id === 'market' && (allItems.length > 0 || removedItem) && collection}
-            {stage.id === 'market' && <Button onClick={() => goToRecordStage('candidates')}>继续看观察股票</Button>}
-            {stage.id === 'candidates' && <Button onClick={() => goToRecordStage('execution')}>继续写当日总结</Button>}
-            {stage.id === 'execution' && (
-            <details>
-              <summary>今日操作</summary>
-              {renderField('execution')}
-            </details>
-            )}
-          </Card>
-        ))}
-      </div>
+              {citation && <span role="status" className="review-caption">{citation}</span>}
+              {renderField('marketJudgment')}
+              {renderField('themes')}
+              {(allItems.length > 0 || removedItem) && collection}
+            </section>
+          ),
+          summary: (
+            <section className="desk-writing">
+              {renderField('lesson')}
+              <details>
+                <summary>今日操作（默认仅自己可见）</summary>
+                {renderField('execution')}
+              </details>
+            </section>
+          ),
+        },
+        previous: snapshot.previous || content.private.yesterday ? (ineligible, carry) => (
+          <PreviousObservations
+            date={date}
+            previous={snapshot.previous}
+            draft={content.workspace?.draft || emptyWorkspace().draft}
+            verification={content.private.yesterday || ''}
+            onVerify={(value) => change('yesterday', value)}
+            onCopy={carry}
+            ineligible={ineligible}
+          />
+        ) : undefined,
+      })}
+      {!publishing && snapshot && <NotebookHistory snapshot={snapshot} allDates={allDates} />}
       {!publishing && !!hasArchive && (
       <Collapse items={[{
         key: 'archive',
@@ -427,6 +483,16 @@ export default function Notebook({
         ),
       }]}
       />
+      )}
+      {brief && isPersonalAiOwner(user) && (
+        <ReviewBrief
+          date={date}
+          facts={brief}
+          judgment={content.private.marketJudgment || ''}
+          themes={content.private.themes || ''}
+          names={content.workspace?.draft?.selected.map((row) => row.name) || []}
+          onClose={() => setBrief(undefined)}
+        />
       )}
       {mode === 'publish' && (
       <Card hidden={!publishing} id="review-document" title="生成与编辑图文" className="notebook-document">

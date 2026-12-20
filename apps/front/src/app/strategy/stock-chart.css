@@ -62,3 +62,17 @@
   .strategy-chart-stage.has-navigation { padding-inline: 36px; }
   .strategy-chart-stage .strategy-chart-nav.ant-btn { width: 32px; height: 48px; font-size: 16px; }
 }
+
+@media (max-width: 575px) {
+  .strategy-stock-modal .ant-modal-body { overflow-y: auto; }
+  .strategy-stock-modal .strategy-chart-stage.has-navigation { padding-inline: 0; min-height: 370px; }
+  .strategy-stock-modal .strategy-chart-summary { gap: 6px 10px; margin-bottom: 4px; }
+  .strategy-chart-visible-range { display: flex; align-items: center; justify-content: space-between; gap: 4px; width: 100%; }
+  .strategy-chart-visible-range .strategy-chart-nav { flex-shrink: 0; }
+  .strategy-chart-title { gap: 6px 12px; }
+  .strategy-stock-modal .review-chart-evidence { padding: 6px 0; gap: 6px 10px; }
+}
+@media (max-height: 620px) {
+  .strategy-stock-modal .ant-modal-body { overflow-y: auto; }
+  .strategy-stock-modal .strategy-chart-stage { min-height: 360px; }
+}

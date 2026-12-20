@@ -82,6 +82,72 @@ mysqlDescribe('notebook assets and publication transactions', () => {
     for (const table of tables) await db.query(`DELETE FROM ${table}`);
   });
 
+  it('uses the correct previous notebook, calendar sessions and only completed market data', async () => {
+    await db.query(
+      'CREATE TABLE t_source_trade_cal(cal_date DATE PRIMARY KEY,is_open TINYINT)',
+    );
+    await db.query(
+      'CREATE TABLE t_source_daily(trade_date DATE,ts_code VARCHAR(12),high DECIMAL(10,2),close DECIMAL(10,2),vol INT,pct_chg DECIMAL(10,2))',
+    );
+    await db.query(
+      'CREATE TABLE t_sync_run(trade_date DATE,task VARCHAR(10),status VARCHAR(10))',
+    );
+    await db.query(
+      'CREATE TABLE t_sync_day_policy(trade_date DATE PRIMARY KEY)',
+    );
+    const picks = JSON.stringify({
+      workspace: {
+        draft: { selected: [{ tsCode: '600000.SH', name: '测试' }] },
+      },
+    });
+    await db.query(
+      'INSERT INTO t_review_notebook (user_id,trade_date,revision,content) VALUES (17,?,2,?),(18,?,1,?),(17,?,3,?)',
+      ['2026-10-08', picks, '2026-10-09', content, date, content],
+    );
+    for (const day of [
+      '2026-09-28',
+      '2026-09-29',
+      '2026-09-30',
+      '2026-10-08',
+      '2026-10-09',
+      date,
+    ]) {
+      await db.query('INSERT INTO t_source_trade_cal VALUES (?,1)', [day]);
+      await db.query("INSERT INTO t_sync_run VALUES (?,'daily','success')", [
+        day,
+      ]);
+      await db.query(
+        "INSERT INTO t_source_daily VALUES (?,'600000.SH',12,11,?,1.2)",
+        [day, day === date ? 150 : 100],
+      );
+    }
+    await db.query("INSERT INTO t_source_trade_cal VALUES ('2026-10-10',0)");
+    const result = await service.observations(17, date);
+    expect(result).toEqual({
+      date,
+      sourceDate: '2026-10-08',
+      revision: 2,
+      items: [
+        {
+          tsCode: '600000.SH',
+          close: 11,
+          pct: 1.2,
+          priorHigh: 12,
+          volumeRatio: 1.5,
+        },
+      ],
+    });
+    await db.query("INSERT INTO t_sync_day_policy VALUES ('2026-10-09')");
+    expect((await service.observations(17, date)).items[0]).toMatchObject({
+      priorHigh: null,
+      volumeRatio: null,
+    });
+    await db.query("UPDATE t_sync_run SET status='failed' WHERE trade_date=?", [
+      date,
+    ]);
+    expect((await service.observations(17, date)).items).toEqual([]);
+  });
+
   it('loads current text independently, isolates image ownership and keeps legacy reads intact', async () => {
     await service.save(17, { date: '2026-10-11', revision: 0, content });
     await service.save(17, { date, revision: 0, content });

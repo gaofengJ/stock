@@ -4,7 +4,7 @@ import {
   ReactNode, useCallback, useEffect, useMemo, useRef, useState,
 } from 'react';
 import {
-  Alert, Button, Empty, Modal, Radio,
+  Alert, Button, Empty, Grid, Modal, Radio,
 } from 'antd';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import request from '@/api/request';
@@ -46,6 +46,7 @@ export default function StockChart({
   stock: any; date: string; strategy: string; options: TrendOptions; onClose: () => void; neutral?: boolean; navigation?: any[]; onNavigate?: (stock: any) => void;
 }) {
   const [data, setData] = useState<StockChartData | null>(null);
+  const small = Grid.useBreakpoint().sm === false;
   const [priceMode, setPriceMode] = useState<ChartPriceMode>('raw');
   const priceView = useMemo(() => (data ? chartPriceView(data, priceMode) : null), [data, priceMode]);
   const [error, setError] = useState('');
@@ -196,6 +197,8 @@ export default function StockChart({
   const markerLines: any[] = [{ name: neutral ? '观察日' : '信号日', xAxis: date, label: { formatter: neutral ? '观察日' : '信号日', position: 'insideEndTop' } }];
   if (!neutral && priceView?.evidence?.breakoutPrice != null) markerLines.push({ name: '突破位', yAxis: priceView.evidence.breakoutPrice, label: { formatter: priceMode === 'raw' ? '突破位（信号日口径）{c}' : '突破位 {c}', position: 'insideEndTop' } });
   if (!neutral && data?.evidence?.breakoutDate) markerLines.push({ name: '突破日', xAxis: data.evidence.breakoutDate, label: { formatter: '突破日', position: 'insideEndTop' } });
+  const earlier = <Button className="strategy-chart-nav strategy-chart-prev" aria-label="查看更早K线" title="更早1个交易日（←）" icon={<LeftOutlined />} disabled={!canMoveEarlier} onClick={() => moveTime(-1)} />;
+  const later = <Button className="strategy-chart-nav strategy-chart-next" aria-label="查看更新K线" title="更新1个交易日（→）" icon={<RightOutlined />} disabled={!canMoveLater} onClick={() => moveTime(1)} />;
   return (
     <Modal
       className="strategy-stock-modal"
@@ -256,14 +259,16 @@ export default function StockChart({
         <Button size="small" disabled={loading || !data} onClick={() => focusTime('signal')}>{neutral ? '回到观察日' : '回到信号日'}</Button>
         <Button size="small" disabled={loading || !data} onClick={() => focusTime('latest')}>查看最新</Button>
         <span className="strategy-chart-visible-range" aria-live="polite">
+          {small && earlier}
           {chartStatus}
+          {small && later}
         </span>
-        <span>{onNavigate && navigation.length > 1 ? '↑ / ↓ 切换股票，← / → 平移1个交易日；拖动下方滑块缩放，悬停查看行情。' : '← / → 平移1个交易日；拖动下方滑块缩放，悬停查看行情。'}</span>
+        {!small && <span>{onNavigate && navigation.length > 1 ? '↑ / ↓ 切换股票，← / → 平移1个交易日；拖动下方滑块缩放，悬停查看行情。' : '← / → 平移1个交易日；拖动下方滑块缩放，悬停查看行情。'}</span>}
       </div>
       {stockInfo}
       <div ref={chartRef} tabIndex={-1} role="region" aria-label="个股K线图" className="strategy-chart-stage has-navigation">
-        <Button className="strategy-chart-nav strategy-chart-prev" aria-label="查看更早K线" title="更早1个交易日（←）" icon={<LeftOutlined />} disabled={!canMoveEarlier} onClick={() => moveTime(-1)} />
-        <Button className="strategy-chart-nav strategy-chart-next" aria-label="查看更新K线" title="更新1个交易日（→）" icon={<RightOutlined />} disabled={!canMoveLater} onClick={() => moveTime(1)} />
+        {!small && earlier}
+        {!small && later}
         {!!stock && (
         <ExpandedChart render={(height) => (
           <>
@@ -288,7 +293,7 @@ export default function StockChart({
                     axisPointer: { type: 'cross' },
                   },
                   axisPointer: { link: [{ xAxisIndex: 'all' }] },
-                  grid: candleGrids(height, 60, 76),
+                  grid: small ? candleGrids(height, 60, 52).map((grid) => ({ ...grid, right: 20 })) : candleGrids(height, 60, 76),
                   xAxis: [
                     {
                       type: 'category', data: candles.map((c) => c.date), axisLabel: { show: false }, axisTick: { alignWithLabel: true },

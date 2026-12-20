@@ -38,23 +38,31 @@ export function internalText(date: string, value: NotebookContent) {
   const fields = [...main.map((key) => internalFields.find(([k]) => k === key)!), ...internalFields.filter(([key]) => !main.includes(key) && value.private[key]?.trim())];
   return [`# ${date} 每日复盘记录`, '私人笔记，仅供内部使用。', ...fields.map(([key, label]) => `## ${label}\n${value.private[key] || '未填写'}`)].join('\n\n');
 }
-export function documentTemplate(date: string, value: NotebookContent) {
+export function documentTemplate(date: string, value: NotebookContent, manual?: { includePersonal: boolean }) {
   const evidence = value.private.toolEvidence || '';
   const picks = evidence.split(/\n\n+/).flatMap((block) => {
     const match = block.match(/^(.+?) \d{6}\.(?:SH|SZ|BJ)\n策略：([^\n]+)/m);
     return match ? [`${match[1]}｜${match[2]}`] : [];
   });
   const manualCandidateNotes = /观察与触发：(?!未填写)|风险核验：(?!未记录)|此前浏览器计划/.test(evidence);
-  const notes = [...(manualCandidateNotes ? ['toolEvidence'] : []), 'dataState', 'marketFacts', 'marketJudgment', 'themes', 'candidates', 'normalPlan', 'strongPlan', 'weakPlan', ...(value.materials?.includeExecution ? ['execution', 'holdingEvidence', 'yesterday'] : [])]
-    .filter((key) => value.private[key]?.trim()).map((key) => `### 用户记录：${internalFields.find(([name]) => name === key)?.[1] || key}\n\n${value.private[key]}`);
+  const fields = manual ? ['marketJudgment', 'themes'] : [
+    ...(manualCandidateNotes ? ['toolEvidence'] : []), 'dataState', 'marketFacts', 'marketJudgment', 'themes', 'candidates', 'normalPlan', 'strongPlan', 'weakPlan',
+  ];
+  const notes = [...fields, ...(value.materials?.includeExecution ? ['execution', 'holdingEvidence', 'yesterday'] : [])]
+    .filter((key) => value.private[key]?.trim()).map((key) => `${manual ? '## ' : '### 用户记录：'}${internalFields.find(([name]) => name === key)?.[1] || key}\n\n${value.private[key]}`);
+  const names = value.workspace?.draft.selected.map((row) => row.name) || [];
+  const watch = manual?.includePersonal && names.length ? ['## 观察名单', names.join('、')] : [];
+  const summary = manual?.includePersonal && value.private.lesson?.trim() ? ['## 今日总结', value.private.lesson] : [];
+  const layout = manual
+    ? [...new Set(value.article?.images.map((image) => image.after).filter(Boolean))].map((name) => `### ${name}`)
+    : ['> 本文由 AI 生成，仅供参考。', '## 市场数据', '### 市场概览', '### 情绪指标', '### 连板分析', '### 20日板块轮动', '## 涨停板复盘'];
   return [
-    `# ${value.public.title || `${date}复盘`}`, '> 本文由 AI 生成，仅供参考。',
-    '## 市场数据', '### 市场概览', '### 情绪指标', '### 连板分析',
-    '### 20日板块轮动', '## 涨停板复盘', '## 策略选股', ...picks,
-    ...(notes.length ? ['## 用户记录', ...notes] : []),
+    `# ${value.public.title || `${date}复盘`}`, ...layout,
+    ...(manual ? watch : ['## 策略选股', ...picks]),
+    ...(notes.length && !manual ? ['## 用户记录'] : []), ...notes,
     ...(value.materials?.showCalendar && value.materials.calendar.length ? ['## 投资日历', ...value.materials.calendar.map((event) => `### ${event.date} ${event.title}\n\n${event.detail}\n\n来源：${event.source}`)] : []),
     ...((value.workspace?.items || []).some((item) => item.includeInArticle) ? ['## 收录资料', ...(value.workspace?.items || []).filter((item) => item.includeInArticle).map((item) => `### ${item.title}\n\n${item.note}\n\n来源：${item.url}\n收录日期：${item.date}`)] : []),
-    '## 闲聊', value.private.lesson || '',
+    ...(manual ? summary : ['## 闲聊', value.private.lesson || '']),
   ].join('\n\n');
 }
 /** Merge model interpretation with the current original notes, never model-rewritten notes. */

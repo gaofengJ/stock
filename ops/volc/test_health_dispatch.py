@@ -155,6 +155,35 @@ class HealthDispatchTest(unittest.TestCase):
         self.assertIn('/runs?branch=master&per_page=10', calls)
         self.assertNotIn('/dispatches', calls)
 
+    @patch.dict(h.os.environ, {'HEALTH_RETIRED_QUEUE_ID': '123'})
+    def test_only_named_abandoned_first_attempt_can_be_retired(self):
+        old = self.run_record(age=90000, status='queued', event='workflow_dispatch')
+        old.update(run_attempt=1, updated_at=old['created_at'])
+        for change in [dict(id=456), dict(run_attempt=2), dict(status='in_progress'),
+                       dict(updated_at=self.run_record()['created_at']), dict(event='schedule')]:
+            self.runs = [dict(old, **change)]
+            self.assertEqual(self.check()['outcome'], 'blocked_stale_active')
+        self.assertFalse(self.posts)
+        self.runs = [old]
+        result = self.check()
+        self.assertEqual(result['outcome'], 'dispatched')
+        self.assertEqual(result['retiredQueueId'], 123)
+
+    @patch.dict(h.os.environ, {'HEALTH_RETIRED_QUEUE_ID': '123'})
+    def test_retired_queue_record_does_not_hide_a_second_active_run(self):
+        old = self.run_record(age=90000, status='queued', event='workflow_dispatch')
+        old.update(run_attempt=1, updated_at=old['created_at'])
+        def api(suffix, token, payload=None):
+            if 'status=queued' in suffix:
+                self.assertIn('per_page=2', suffix)
+                return {'workflow_runs': [old, dict(old, id=456)]}
+            return self.api(suffix, token, payload)
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = h.check('fixture', self.path, self.now, api)
+        self.assertEqual(result['activeRunId'], 456)
+        self.assertEqual(result['outcome'], 'blocked_stale_active')
+        self.assertFalse(self.posts)
+
     def test_failed_active_query_does_not_refresh_last_success(self):
         prior = self.now - 3600
         self.path.write_text(json.dumps({'successfulCheckAt': prior}))
