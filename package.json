@@ -49,7 +49,6 @@
       "postcss@8": "8.5.31",
       "@babel/runtime@7": "7.29.10",
       "cross-spawn@7": "7.1.1",
-      "minimatch@9": "9.0.9",
       "brace-expansion@2": "2.1.7",
       "ajv@8": "8.20.0",
       "picomatch@2": "2.3.2",
@@ -60,7 +59,12 @@
       "js-yaml@5": "5.5.0",
       "source-map-js@1": "1.2.2",
       "use-sync-external-store@1": "1.7.0",
-      "webpack@5": "5.112.2"
+      "webpack@5": "5.112.2",
+      "glob@10": "14.0.6",
+      "glob@13": "14.0.6",
+      "minimatch@11": "11.0.19",
+      "semver@7": "7.8.6",
+      "qs@6": "6.16.1"
     }
   }
 }
