@@ -23,6 +23,15 @@ This is host-assisted scheduling, not independent monitoring: when this host
 is down, it cannot trigger the fallback. GitHub cron remains a separate trigger;
 neither mechanism provides a strict uptime-detection guarantee.
 
+## Recover a stranded GitHub queue entry
+
+If GitHub lists a manual health run as queued for over a day, check its jobs,
+attempt number and last update. Only after confirming zero jobs and rejected
+cancellation, set `HEALTH_RETIRED_QUEUE_ID` in the root-only dispatch environment
+file to that one run ID. The worker records the exception as `retiredQueueId`.
+A second queued run, a retry or a new update still blocks dispatch. Remove the
+setting when GitHub clears the record. This does not alter any GitHub history.
+
 ## Install / verify
 
 Back up the installed worker and any existing fallback units before replacement.

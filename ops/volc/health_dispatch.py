@@ -115,6 +115,21 @@ def check(token, path=STATE, now=None, api=request):
 
     if now < state.get('retryAfter', 0):
         return finish('backoff')
+    retired = os.environ.get('HEALTH_RETIRED_QUEUE_ID', '')
+    state.pop('retiredQueueId', None)
+
+    def blocks(run):
+        if run['head_branch'] != 'master' or run['status'] not in ACTIVE:
+            return False
+        # One operator-confirmed, never-started queue entry may survive cancellation.
+        # A rerun, a change of status or any recent update restores normal protection.
+        if (retired.isdigit() and str(run['id']) == retired and run['status'] == 'queued'
+                and run.get('event') == 'workflow_dispatch' and run.get('run_attempt') == 1
+                and run.get('updated_at') and now - stamp(run['updated_at']) >= 86400):
+            state['retiredQueueId'] = run['id']
+            return False
+        return True
+
     posting = False
     prior_failures = state.get('failures', 0)
     try:
@@ -147,7 +162,7 @@ def check(token, path=STATE, now=None, api=request):
                 return finish('awaiting_dispatch_confirmation')
             else:
                 state.pop('pendingAt')
-        active = next((r for r in runs if r['status'] in ACTIVE), None)
+        active = next((r for r in runs if blocks(r)), None)
         if active:
             return finish('blocked_stale_active' if now - stamp(active['created_at']) > STALE
                           else 'skipped_active_run', activeRunId=active['id'])
@@ -158,10 +173,12 @@ def check(token, path=STATE, now=None, api=request):
         # Old queued runs can fall outside the recent page. Query each active
         # status before POST instead of downloading megabytes of completed runs.
         for status in sorted(ACTIVE):
-            active_runs = api('/runs?branch=master&per_page=1&status=' + status, token)['workflow_runs']
+            # Fetch a second result so the single retired ID cannot hide another run.
+            size = '2' if status == 'queued' and retired else '1'
+            active_runs = api('/runs?branch=master&per_page=' + size + '&status=' + status, token)['workflow_runs']
             if not isinstance(active_runs, list):
                 raise ValueError('Invalid active run response')
-            active = next((r for r in active_runs if r['head_branch'] == 'master' and r['status'] in ACTIVE), None)
+            active = next((r for r in active_runs if blocks(r)), None)
             if active:
                 return finish('blocked_stale_active' if now - stamp(active['created_at']) > STALE
                               else 'skipped_active_run', activeRunId=active['id'])
