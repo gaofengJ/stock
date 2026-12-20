@@ -31,7 +31,8 @@
     "eslint": "7",
     "eslint-config-airbnb": "19",
     "pagefind": "1.5.2",
-    "sharp": "^0.33.4",
-    "vitepress": "^1.1.4"
+    "sharp": "0.35.5",
+    "vitepress": "^1.1.4",
+    "eslint-plugin-react-hooks": "4.6.2"
   }
 }
