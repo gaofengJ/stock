@@ -179,7 +179,7 @@ jobs:
       - run: pnpm -C apps/back run build
       - run: node apps/back/scripts/check-migration-policy.cjs
       - name: Unit and MySQL 8.4 integration
-        run: pnpm -C apps/back run test --runInBand
+        run: pnpm -C apps/back run test --runInBand --reporters=default --reporters=github-actions
         env:
           TZ: Asia/Shanghai
           SYNC_TEST_MYSQL_PORT: 3306
