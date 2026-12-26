@@ -389,6 +389,24 @@ describe('previous notebook observations', () => {
     });
     expect((await read([{ ...bars[0], volume: '0' }])).items).toEqual([]);
   });
+  it('compounds only completed trading sessions and leaves missing periods blank', async () => {
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce([previous])
+      .mockResolvedValueOnce([
+        { ...bars[1], pct: '10' },
+        { ...bars[0], pct: '-10' },
+        { day: '2026-10-26', tsCode: null },
+      ]);
+    const [result] = await service(query).tracking(17, '2026-10-26');
+    expect(query.mock.calls[0][1]).toEqual([17, '2026-10-26']);
+    expect(query.mock.calls[1][1]).toEqual([
+      previous.date,
+      '2026-10-26',
+      ['600000.SH'],
+    ]);
+    expect(result.returns).toEqual([10, -1, null]);
+  });
   it('skips reading market data when there are no previous picks', async () => {
     const query = jest.fn().mockResolvedValue([]);
     expect((await service(query).observations(17, date)).items).toEqual([]);

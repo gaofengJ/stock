@@ -51,6 +51,12 @@ export class NotebookController {
     return this.service.observations(this.owner(req), query.date);
   }
 
+  @Get('tracking')
+  @Header('Cache-Control', 'no-store')
+  tracking(@Req() req: AuthRequest, @Query() query: ReviewDateDto) {
+    return this.service.tracking(this.owner(req), query.date);
+  }
+
   @Get('dates')
   @Header('Cache-Control', 'no-store')
   dates(@Req() req: AuthRequest, @Query() query: NotebookDatesDto) {

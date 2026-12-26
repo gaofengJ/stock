@@ -59,3 +59,8 @@
   .bt-table-tabs .ant-tabs { flex: 1 1 100%; }
   .bt-fields { grid-template-columns: 1fr; }
 }
+
+.bt-signals, .bt-archive { margin: 12px 0; padding: 12px; border: 1px solid rgba(128,128,128,.24); border-radius: 8px; overflow-wrap: anywhere; }
+.bt-signals summary, .bt-archive summary, .bt-parameters summary { cursor: pointer; padding-block: 5px; }
+.bt-parameters pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.bt-details input[type=file] { max-width: 100%; }

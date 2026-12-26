@@ -48,7 +48,7 @@ def candidates(root=ROOT):
         "          assert current==os.environ['VERIFIED_SHA'], 'Superseded master commit; do not deploy stale artifacts'\n")
     news = (source / 'volc-news.yml').read_text()
     start = news.index('  push:\n'); end = news.index('permissions:\n')
-    news = news[:start] + "  schedule:\n    - cron: '17 * * * *'\n" + news[end:]
+    news = news[:start] + "  schedule:\n    - cron: '2-59/5 * * * *'\n" + news[end:]
     news = replace_once(news,
         "    if: github.ref == 'refs/heads/codex/stock-volc-migration' || github.ref == 'refs/heads/master'",
         "    if: github.ref == 'refs/heads/master' && (vars.VOLC_PRODUCTION_ENABLED == 'true' || (github.event_name == 'workflow_dispatch' && !inputs.deliver))")

@@ -15,9 +15,9 @@ type Frame =
   | {
       engine: string;
       daily: { date: string; positions: Record<string, number> }[];
-      trades: unknown[];
+      trades: { date: string; code: string; side: string }[];
       summary: object;
-      skips: unknown[];
+      skips: { date: string; code: string; side: string; reason: string }[];
       actions: unknown[];
     };
 type Pending = {

@@ -3,7 +3,11 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { EStrategyType } from '../strategy.enum';
 import { BacktestDto } from './backtest.dto';
-import { BacktestService, resolveAction } from './backtest.service';
+import {
+  BacktestService,
+  resolveAction,
+  traceSignals,
+} from './backtest.service';
 import { BacktestDataService, rankCandidates } from './data.service';
 
 const code = '600000.SH';
@@ -112,7 +116,7 @@ describe('backtest data', () => {
     const trends = {
       history: jest.fn(async (dates: string[]) => ({
         items: dates.map((date) => ({ date, rows: [{ tsCode: code }] })),
-        readyByStrategy: { fiveMaUp: dates },
+        readyByStrategy: { fiveMaUp: dates, volumeBreakout: dates },
       })),
     };
     const daily = {
@@ -152,6 +156,25 @@ describe('backtest data', () => {
     await service.load(options({ positions: 1 }), jest.fn());
     expect(trends.history).toHaveBeenCalledTimes(2);
   });
+  it('separates custom turnover and trend parameters from defaults and cached signals', async () => {
+    const { service, trends, snapshots } = setup();
+    const q = options({
+      strategyType: EStrategyType.volumeBreakout,
+      minTurnoverRateF: 15,
+      breakoutDays: 32,
+    });
+    await service.load(q, jest.fn());
+    expect(trends.history).toHaveBeenCalledWith(
+      days,
+      ['volumeBreakout'],
+      expect.objectContaining({ minTurnoverRateF: 15, breakoutDays: 32 }),
+      undefined,
+      true,
+    );
+    expect(snapshots.backtestSignals).not.toHaveBeenCalled();
+    await service.load({ ...q, minTurnoverRateF: 0 }, jest.fn());
+    expect(trends.history).toHaveBeenCalledTimes(2);
+  });
   it('warms up other strategies with the preceding three trading sessions', async () => {
     const { service, daily, calendar } = setup();
     const { input } = await service.load(
@@ -162,6 +185,7 @@ describe('backtest data', () => {
       calendar.slice(0, 4),
       [days[0]],
       [code],
+      5,
     );
     expect(input.top).toEqual([[code], [], [code]]);
   });
@@ -181,7 +205,14 @@ describe('backtest data', () => {
         date,
         positions: held && i === 1 ? { [code]: 100 } : {},
       }));
-      const engine = { run: jest.fn(async () => ({ daily, summary: {} })) };
+      const engine = {
+        run: jest.fn(async () => ({
+          daily,
+          summary: {},
+          trades: [],
+          skips: [],
+        })),
+      };
       const api = new BacktestService(service, engine as any, {} as any);
       const job = api.start(options());
       await new Promise<void>((resolve) => {
@@ -248,7 +279,12 @@ describe('backtest jobs and corporate actions', () => {
   it('coalesces active jobs, bounds the queue, and looks up a completed run by id', async () => {
     const market = { load: jest.fn(async () => ({ input: { days: [] } })) };
     const engine = {
-      run: jest.fn(async () => ({ summary: { assets: 100000 } })),
+      run: jest.fn(async () => ({
+        summary: { assets: 100000 },
+        trades: [],
+        skips: [],
+        daily: [],
+      })),
     };
     const api = new BacktestService(market as any, engine as any, {} as any);
     const job = api.start(options());
@@ -267,4 +303,30 @@ describe('backtest jobs and corporate actions', () => {
     expect(engine.run).toHaveBeenCalledTimes(3);
     expect(() => api.read('unknown')).toThrow('过期');
   });
+});
+
+it('accounts for ranked candidates and skips separately from sells', () => {
+  const input = {
+    days,
+    options: options({ positions: 2 }),
+    previous: '',
+    codes: [],
+    prices: {},
+    actions: {},
+    top: [['A', 'B'], ['B', 'C'], ['D']],
+  };
+  const result = traceSignals(input, [{ 排名未入选: ['X'] }, {}, {}], {
+    daily: [{ positions: {} }, { positions: { A: 100 } }, { positions: {} }],
+    trades: [{ date: days[1], code: 'A', side: 'B' }],
+    skips: [
+      { date: days[1], code: 'B', side: 'B', reason: '涨停' },
+      { date: days[2], code: 'B', side: 'B', reason: '资金不足' },
+      { date: days[2], code: 'A', side: 'S', reason: '跌停' },
+    ],
+  });
+  expect(result.map((r) => r.groups)).toEqual([
+    { 排名未入选: ['X'], 买入成交: ['A'], 涨停: ['B'] },
+    { 资金不足: ['B'], 仓位已满: ['C'] },
+    { 区间结束: ['D'] },
+  ]);
 });

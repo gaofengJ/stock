@@ -1,12 +1,12 @@
 # 服务器触发境外资讯采集
 
-生产服务器的 `stock-news-dispatch.timer` 每 5 分钟调用 GitHub `workflow_dispatch`，继续使用标准境外 runner 采集新浪财经和彭博市场。GitHub 自带定时任务改为每小时后备；服务器重启后 systemd 自动恢复调度。
+生产服务器的 `stock-news-dispatch.timer` 每 5 分钟调用 GitHub `workflow_dispatch`，继续使用标准境外 runner 采集新浪财经和彭博市场。GitHub 自带定时任务也以 5 分钟为目标，错开 2 分钟触发；服务器重启后 systemd 自动恢复调度。
 
 ## 专用凭据与部署
 
-在 GitHub 创建 fine-grained token，资源所有者选择 `gaofengJ`，仅选择 `stock` 仓库，Repository permissions 的 Actions 设置为 Read and write。按设定的有效期提前轮换。将其保存到仓库 Actions Secret `NEWS_DISPATCH_TOKEN`，不要提交到代码、聊天或日志。
+在 GitHub 创建 fine-grained token，资源所有者选择 `gaofengJ`，仅选择 `stock` 仓库，Repository permissions 的 Actions 设置为 Read and write。按设定的有效期提前轮换。使用受信任的运维通道在现有生产环境文件中轮换 `NEWS_DISPATCH_TOKEN`，保留切换时间等其他配置，不要提交到代码、聊天或日志。
 
-合并后运行工作流 `Manage server news scheduler`，选择 `deploy`。它先验证凭据，再安装服务并执行一次触发，最后启用定时器。凭据保存在服务器 root 可读的 `/etc/stock-news-dispatch.env`，不会进入后端容器、浏览器或 Docker 镜像。调度程序使用独立系统账号 `stock-news-dispatch`，只写自己的状态目录。
+旧工作流 `news-scheduler.yml` 已停用。生产环境更换凭据时先用 `dispatch.py --check-token` 校验，再启动 `stock-news-dispatch.service` 并检查真实投递。凭据保存在服务器 root 可读的 `/etc/stock-news-dispatch.env`，不会进入后端容器、浏览器或 Docker 镜像。调度程序使用独立系统账号 `stock-news-dispatch`，只写自己的状态目录。
 
 ```bash
 systemctl list-timers stock-news-dispatch.timer --no-pager
@@ -14,7 +14,7 @@ journalctl -u stock-news-dispatch.service --since '30 minutes ago' --no-pager
 python3 -B /opt/stock-news/scheduler/dispatch.py --inspect
 ```
 
-也可以运行工作流的 `inspect` 操作，输出计时器和非敏感状态；`disable` 仅停用服务器计时器，GitHub 每小时后备继续保留。
+也可以运行工作流的 `inspect` 操作，输出计时器和非敏感状态；`disable` 仅停用服务器计时器，GitHub 自带定时任务继续保留。
 
 ## 重试、防重复与告警
 

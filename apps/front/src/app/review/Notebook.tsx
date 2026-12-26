@@ -453,7 +453,14 @@ export default function Notebook({
             previous={snapshot.previous}
             draft={content.workspace?.draft || emptyWorkspace().draft}
             verification={content.private.yesterday || ''}
-            onVerify={(value) => change('yesterday', value)}
+            checks={content.workspace?.checks}
+            onVerify={(value, checks) => {
+              if (!checks) { change('yesterday', value); return; }
+              if (value.length > 4000) { setError('上次观察验证最多 4000 字，请精简补充说明。'); return; }
+              const original = current.current;
+              const next = validateWorkspace({ ...(original.workspace || emptyWorkspace()), checks });
+              changed({ ...original, workspace: next, private: { ...original.private, yesterday: value } });
+            }}
             onCopy={carry}
             ineligible={ineligible}
           />

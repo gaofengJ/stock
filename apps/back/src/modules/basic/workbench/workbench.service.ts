@@ -272,7 +272,14 @@ export class WorkbenchService implements OnModuleInit {
     if (date > shanghaiDate())
       throw new BadRequestException('不能核验未来日期的风险');
     return this.riskCache.getOrCreate(
-      JSON.stringify([date, shanghaiDate(), dto.code, dto.keyword, dto.sector]),
+      JSON.stringify([
+        date,
+        shanghaiDate(),
+        dto.code,
+        dto.keyword,
+        dto.sector,
+        dto.riskScope,
+      ]),
       () => this.readRisk({ ...dto, date }),
     );
   }
@@ -384,11 +391,32 @@ export class WorkbenchService implements OnModuleInit {
               };
             }),
     );
-    // Current plans are independent of the historical trading/status date selected on this page.
-    const reductionDate = shanghaiDate();
+    const today = shanghaiDate();
+    const reductionDate = dto.riskScope === 'review' ? date : today;
+    const historical = reductionDate !== today;
     const reductions = [
-      await this.cache.read('reduction_plans', {}, undefined, aliases, true),
+      await this.cache.read(
+        'reduction_plans',
+        historical ? { asOf: date } : {},
+        undefined,
+        aliases,
+        true,
+      ),
     ];
+    const current = historical
+      ? await this.cache.read('reduction_plans', {}, undefined, aliases, true)
+      : undefined;
+    const currentWarnings = current?.rows
+      .filter(
+        (r) =>
+          isoDate(r.ann_date) > date &&
+          isoDate(r.ann_date) <= today &&
+          ['active', 'upcoming'].includes(reductionState(r, today)),
+      )
+      .map((r) => ({
+        tsCode: canonical.get(r.ts_code) || r.ts_code,
+        announcementDate: isoDate(r.ann_date),
+      }));
     const reductionRecords: Record<string, any>[] = [];
     reductions.forEach((snapshot) =>
       snapshot.rows.forEach((r) => {
@@ -529,6 +557,9 @@ export class WorkbenchService implements OnModuleInit {
       ),
       sources: sourceStatus([...snapshots, ...reductions]),
       reductionDate,
+      ...(current
+        ? { currentWarnings, currentSource: sourceStatus([current])[0] }
+        : {}),
       reductionCoverage: {
         active: items.filter(
           (r) => r.type === '减持' && r.reductionState === 'active',
@@ -547,7 +578,10 @@ export class WorkbenchService implements OnModuleInit {
         ),
       },
       checklist: RISK_CHECKLIST,
-      note: `ST及停复牌按所选日期展示；减持风险按今天（${reductionDate}）核验，与左侧日期无关。已公告且期间明确的待开始、进行中计划均计入减持风险，标注计划起止日期；已完成、终止及到期的计划不计入。实际股份变动的起止日期不能当作计划期间，资料未核实不表示没有计划。`,
+      note:
+        dto.riskScope === 'review'
+          ? `减持按 ${date} 已披露的计划和后续公告核验。之后公告的当前风险仅作提醒，不参与历史筛选。资料未齐时保留待核验状态。`
+          : `ST及停复牌按所选日期展示；减持风险按今天（${reductionDate}）核验，与左侧日期无关。已公告且期间明确的待开始、进行中计划均计入减持风险，标注计划起止日期；已完成、终止及到期的计划不计入。实际股份变动的起止日期不能当作计划期间，资料未核实不表示没有计划。`,
     };
   }
 

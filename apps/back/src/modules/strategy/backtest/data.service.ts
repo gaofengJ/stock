@@ -14,7 +14,12 @@ import { StockIdentityService } from '../../source/stock/stock-identity.service'
 import { latestSyncDate } from '../../daily-task/sync.utils';
 import { InsightService } from '../insight.service';
 import { TrendService } from '../trend.service';
-import { TREND_KEYS, TrendKey } from '../trend-rules';
+import {
+  TREND_DEFAULTS,
+  TREND_KEYS,
+  TrendKey,
+  TrendOptions,
+} from '../trend-rules';
 import { OptimizedStrategyService } from '../optimized.service';
 import { requireProfile } from '../optimized-rules';
 import { BacktestDto, Replay } from './backtest.dto';
@@ -135,8 +140,24 @@ export class BacktestDataService {
     progress: Progress,
   ) {
     const key = q.strategyType;
-    const signals = await this.insights.backtestSignals(days, key);
-    const cacheKey = (d: string) => [version, key, d].join('/');
+    const threshold = q.minTurnoverRateF ?? 5;
+    const trendOptions: TrendOptions = Object.fromEntries(
+      Object.entries(TREND_DEFAULTS).map(([name, value]) => [
+        name,
+        q[name as keyof TrendOptions] ?? value,
+      ]),
+    );
+    if (key === 'volumeBreakout') trendOptions.minTurnoverRateF = threshold;
+    const standard =
+      threshold === 5 &&
+      Object.entries(TREND_DEFAULTS).every(
+        ([name, value]) => trendOptions[name as keyof TrendOptions] === value,
+      );
+    const signals = standard
+      ? await this.insights.backtestSignals(days, key)
+      : new Map<string, string[]>();
+    const signature = JSON.stringify([threshold, trendOptions]);
+    const cacheKey = (d: string) => [version, key, signature, d].join('/');
     const gaps = days.filter((d) => {
       const cached = this.cache.get(cacheKey(d));
       if (!signals.has(d) && cached) signals.set(d, cached);
@@ -162,7 +183,7 @@ export class BacktestDataService {
         const batch = await this.trends.history(
           dates,
           [key as TrendKey],
-          {},
+          trendOptions,
           undefined,
           true,
         );
@@ -178,7 +199,7 @@ export class BacktestDataService {
         // Keep the full lookback for possible candidates, including aliases and
         // suspensions. The high-turnover rule must still diagnose missing values.
         const turnover =
-          key === 'gapThreeHighTurnover' ? '' : ' AND turnover_rate_f>5';
+          key === 'gapThreeHighTurnover' ? '' : ' AND turnover_rate_f>?';
         const bullish = [
           'gapThreeUp',
           'gapTwoUp',
@@ -189,12 +210,13 @@ export class BacktestDataService {
           `SELECT DISTINCT ts_code code FROM t_source_daily WHERE trade_date IN (?) AND amount>50000 AND vol>0 AND close*2>=high+low${turnover}${
             bullish ? ' AND close>open' : ''
           }`,
-          [dates],
+          turnover ? [dates, threshold] : [dates],
         );
         const batch = await this.daily.strategyHistory(
           window,
           dates,
           eligible.map((row) => row.code),
+          threshold,
         );
         for (const row of batch)
           if (row.complete)
@@ -258,6 +280,7 @@ export class BacktestDataService {
     const top: string[][] = [];
     const names: Record<string, string> = {};
     const needed = new Map<string, number>();
+    const breakdown: Record<string, string[]>[] = [];
     let signalCount = 0;
     for (let i = 0; i < days.length; i += 1) {
       const day = days[i];
@@ -275,6 +298,7 @@ export class BacktestDataService {
         );
         candidates = candidates.filter((c) => members.has(c));
       }
+      candidates = [...new Set(candidates)];
       signalCount += candidates.length;
       const codes = new Set([...needed.keys(), ...candidates]);
       mapping.forEach((m) => {
@@ -294,7 +318,18 @@ export class BacktestDataService {
           throw new ConflictException(`${day} ${c} 新旧代码行情冲突`);
         rows.set(c, row);
       }
-      const picks = rankCandidates(candidates, rows, q);
+      const ranked = rankCandidates(candidates, rows, {
+        ...q,
+        positions: candidates.length,
+      });
+      const included = new Set(ranked);
+      const picks = ranked.slice(0, q.positions);
+      const filtered = candidates.filter((c) => !included.has(c));
+      breakdown.push({
+        成交额不足: filtered,
+        排名未入选: ranked.slice(q.positions),
+      });
+      for (const c of candidates) names[c] = rows.get(c)?.name || c;
       top.push(picks);
       picks.forEach((c) => needed.set(c, i + q.holding));
       prices[day] = {};
@@ -347,6 +382,13 @@ export class BacktestDataService {
       actions: {},
       ...(profile?.exit ? { dynamicExit: profile.exit, volatilityBps } : {}),
     };
-    return { input, names, benchmark, signalCount };
+    return {
+      input,
+      names,
+      benchmark,
+      signalCount,
+      breakdown,
+      dataVersion: version,
+    };
   }
 }

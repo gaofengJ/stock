@@ -527,7 +527,12 @@ export class DailyService {
     return result;
   }
 
-  async strategyHistory(dates: string[], visible: string[], codes?: string[]) {
+  async strategyHistory(
+    dates: string[],
+    visible: string[],
+    codes?: string[],
+    minTurnoverRateF = 5,
+  ) {
     const sequence = await this.getDailyDataByDates(dates, codes, false);
     return Promise.all(
       visible.map(async (date) => {
@@ -537,21 +542,38 @@ export class DailyService {
           .reverse();
         const hits = new Map<string, string[]>();
         const checks: [string, Promise<DailyEntity[]>][] = [
-          ['gapThreeUp', this.findGapThreeUp(window, sequence)],
-          ['gapTwoUp', this.findGapTwoUp(window.slice(0, 3), sequence)],
+          [
+            'gapThreeUp',
+            this.findGapThreeUp(window, sequence, minTurnoverRateF),
+          ],
+          [
+            'gapTwoUp',
+            this.findGapTwoUp(window.slice(0, 3), sequence, minTurnoverRateF),
+          ],
           [
             'gapThreeHighTurnover',
-            this.findGapThreeHighTurnover(window, sequence),
+            this.findGapThreeHighTurnover(window, sequence, minTurnoverRateF),
           ],
           [
             'threeDaysHighVol',
-            this.findThreeDaysHighVol(window.slice(0, 3), sequence),
+            this.findThreeDaysHighVol(
+              window.slice(0, 3),
+              sequence,
+              minTurnoverRateF,
+            ),
           ],
           [
             'continuousGap',
-            this.findContinuousGap(window.slice(0, 3), sequence),
+            this.findContinuousGap(
+              window.slice(0, 3),
+              sequence,
+              minTurnoverRateF,
+            ),
           ],
-          ['shadowWrap', this.findShadowWrap(window.slice(0, 3), sequence)],
+          [
+            'shadowWrap',
+            this.findShadowWrap(window.slice(0, 3), sequence, minTurnoverRateF),
+          ],
         ];
         const results = await Promise.all(checks.map(([, result]) => result));
         results.forEach((rows, i) =>

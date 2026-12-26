@@ -34,6 +34,7 @@ class CutoverTest(unittest.TestCase):
 
     def test_news_same_dispatcher_filename_is_gated(self):
         news = candidate.candidates()['bloomberg-news.yml']
+        self.assertIn("cron: '2-59/5 * * * *'", news)
         self.assertIn('dispatch_id:', news)
         self.assertIn('deliver:', news)
         self.assertIn("vars.VOLC_PRODUCTION_ENABLED == 'true'", news)

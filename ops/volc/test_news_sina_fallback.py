@@ -33,7 +33,7 @@ class FallbackTests(unittest.TestCase):
         return task.refresh(self.publish, self.root, self.enabled)
 
     def test_disabled_or_fresh_skips_collection(self):
-        self.snapshot(479)
+        self.snapshot(239)
         self.assertEqual(self.run_task(), 'fresh')
         self.enabled.unlink()
         self.snapshot(5000)
@@ -42,7 +42,7 @@ class FallbackTests(unittest.TestCase):
         self.publish.assert_not_called()
 
     def test_uses_existing_checksum_receiver(self):
-        self.snapshot(480)
+        self.snapshot(240)
         self.fetch.side_effect = lambda output: output.write_bytes(b'feed')
         digest = hashlib.sha256(b'feed').hexdigest()
         self.publish.return_value = {'published': True, 'sha256': digest}

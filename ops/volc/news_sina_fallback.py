@@ -11,7 +11,7 @@ import sina_relay
 
 ROOT = Path('/srv/stock/news')
 ENABLED = Path('/etc/stock-news-delivery.enabled')
-GRACE = dt.timedelta(minutes=8)
+GRACE = dt.timedelta(minutes=4)
 
 
 def recent(path, now):

@@ -11,10 +11,12 @@ import {
   Min,
 } from 'class-validator';
 import { optimizedProfile, DynamicExit } from '../optimized-rules';
-import { InsightDateDto } from '../insight.dto';
+import { StrategyFiltersDto } from '../strategy.dto';
 import { EStrategyType } from '../strategy.enum';
 
-export class BacktestDto extends InsightDateDto {
+export class BacktestDto extends StrategyFiltersDto {
+  @IsDateString({ strict: true }) @Matches(/^\d{4}-\d{2}-\d{2}$/) date: string;
+
   @IsOptional() @IsIn(['original', 'optimized']) variant?:
     | 'original'
     | 'optimized';

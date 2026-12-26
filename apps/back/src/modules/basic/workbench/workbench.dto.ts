@@ -8,6 +8,8 @@ import {
 } from 'class-validator';
 
 export class WorkbenchQuery {
+  @IsOptional() @IsIn(['review']) riskScope?: 'review';
+
   @IsOptional()
   @IsDateString({ strict: true })
   @Matches(/^\d{4}-\d{2}-\d{2}$/)

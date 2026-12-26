@@ -37,6 +37,7 @@ const entries = choices([['open', '次日开盘'], ['close', '次日收盘']]);
 const cashModes = choices([['skip', '跳过该笔'], ['reduce', '按可用资金缩量']]);
 
 interface Props {
+  filters?: Record<string, unknown>;
   profile?: OptimizedProfile;
   date: string;
   initialRange: string | null;
@@ -54,7 +55,7 @@ interface Job {
 }
 
 export default function StrategyBacktest({
-  strategy, profile, date, initialRange, sector, onSector, onStock,
+  strategy, profile, filters, date, initialRange, sector, onSector, onStock,
 }: Props) {
   const [range, setRange] = useState(initialRange === '20' || initialRange === '60' ? initialRange : '250');
   const [end, setEnd] = useState(date);
@@ -66,11 +67,24 @@ export default function StrategyBacktest({
   const setSettings = (value: Settings) => setOverrides((all) => ({ ...all, [settingsKey]: value }));
   const [job, setJob] = useState<Job>();
   const [error, setError] = useState('');
+  const [saved, setSaved] = useState<BacktestResult>();
+  const openExperiment = async (file: File) => {
+    try {
+      const report = JSON.parse(await file.text()) as BacktestResult;
+      if (!report.rulesVersion || !report.dataVersion || !report.summary || !report.options
+          || !report.daily?.length || ![report.signals, report.trades, report.actions, report.skips].every(Array.isArray)) throw Error();
+      setSaved(report);
+      setError('');
+    } catch {
+      setError('无法读取回测文件，请选择“保存完整回测”生成的 JSON 文件。');
+    }
+  };
   const [busy, setBusy] = useState(false);
   const runId = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const params = JSON.stringify({
     strategyType: strategy,
+    ...filters,
     ...(profile ? { variant: 'optimized' } : {}),
     date: end,
     ...(range === 'custom' ? { startDate: start } : { days: Number(range) }),
@@ -215,6 +229,64 @@ export default function StrategyBacktest({
         </div>
       )}
       {error && <Alert type="error" showIcon message={error} action={<Button onClick={run}>重试</Button>} />}
+      <div className="bt-details">
+        <label htmlFor="bt-open-file">
+          打开已保存的回测
+          <input
+            id="bt-open-file"
+            type="file"
+            accept=".json"
+            onChange={(e) => {
+              const file = e.target.files?.[0]; if (file) openExperiment(file);
+              e.target.value = '';
+            }}
+          />
+        </label>
+        {saved && <Button size="small" onClick={() => setSaved(undefined)}>关闭存档</Button>}
+      </div>
+      {saved && (
+      <section className="bt-archive">
+        <strong>
+          已保存的实验
+          {saved.options.strategyType}
+          {' '}
+          {saved.options.variant === 'optimized' ? '优化版' : '原版'}
+        </strong>
+        {job?.result && (
+        <div className="bt-details">
+          <span>
+            累计收益 存档
+            {saved.summary.totalReturn.toFixed(2)}
+            % 当前
+            {job.result.summary.totalReturn.toFixed(2)}
+            %
+          </span>
+          <span>
+            最大回撤 存档
+            {saved.summary.drawdown.toFixed(2)}
+            % 当前
+            {job.result.summary.drawdown.toFixed(2)}
+            %
+          </span>
+          <span>
+            已平仓 存档
+            {saved.summary.closed}
+            {' '}
+            笔 当前
+            {job.result.summary.closed}
+            {' '}
+            笔
+          </span>
+          {(saved.dataVersion !== job.result.dataVersion || saved.daily[0].date !== job.result.daily[0].date
+            || saved.daily.at(-1)?.date !== job.result.daily.at(-1)?.date) && <strong>区间或行情批次不同，请核对后再比较。</strong>}
+        </div>
+        )}
+        <details open={!job?.result}>
+          <summary>查看存档结果和参数</summary>
+          <BacktestReport result={saved} onStock={onStock} />
+        </details>
+      </section>
+      )}
       {job?.result && <BacktestReport result={job.result} onStock={onStock} />}
       <p className="bt-note">
         {profile ? '使用优化版选股、择时和排序规则。' : '使用各策略的标准选股参数。'}

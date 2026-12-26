@@ -76,7 +76,7 @@ export class ReviewService {
       });
     }
     const [risk, labels] = await Promise.all([
-      this.workbench.risk({ date }),
+      this.workbench.risk({ date, riskScope: 'review' }),
       this.strategies.labels(date, [...merged.keys()]),
     ]);
     const byCode = new Map(labels.map((row) => [row.tsCode, row]));
@@ -111,6 +111,9 @@ export class ReviewService {
         missingCap: items.filter((r) => r.capState === 'missing').length,
       },
       sources: risk.sources,
+      reductionDate: risk.reductionDate,
+      currentWarnings: risk.currentWarnings,
+      currentSource: risk.currentSource,
       riskNote: risk.note,
       profile: {
         maxTotalCapYi: 200,

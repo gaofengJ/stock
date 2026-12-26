@@ -122,6 +122,13 @@ mysqlDescribe('notebook assets and publication transactions', () => {
       );
     }
     await db.query("INSERT INTO t_source_trade_cal VALUES ('2026-10-10',0)");
+    const [tracking] = await service.tracking(17, date);
+    expect(tracking).toMatchObject({
+      sourceDate: '2026-10-08',
+      revision: 2,
+      sessions: ['2026-10-09', date],
+      returns: [1.2, 2.41],
+    });
     const result = await service.observations(17, date);
     expect(result).toEqual({
       date,

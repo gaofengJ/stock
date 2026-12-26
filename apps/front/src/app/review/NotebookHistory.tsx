@@ -12,7 +12,7 @@ import { changeClass, numberText } from '@/utils/format';
 import { errorMessage } from '@/api/errors';
 import { legacyDraft } from './review-draft';
 import { internalText, NotebookContent } from './notebook-model';
-import { WatchDraft } from './workspace-contract';
+import { ObservationCheck, WatchDraft } from './workspace-contract';
 
 export interface NotebookSnapshot {
   date: string; revision: number; generation?: number; content: NotebookContent | null;
@@ -132,19 +132,36 @@ interface Observation {
   tsCode: string; close: number; pct: number | null; priorHigh: number | null; volumeRatio: number | null;
 }
 
+interface Track {
+  sourceDate: string; revision: number; tsCode: string; name: string;
+  sessions: string[]; returns: (number | null)[];
+}
+
 export function PreviousObservations({
-  date, previous, draft, verification, onVerify, onCopy, ineligible,
+  date, previous, draft, verification, onVerify, onCopy, ineligible, checks = [],
 }: {
   date: string; previous: NotebookSnapshot['previous']; draft: WatchDraft; verification: string;
-  onVerify: (value: string) => void; onCopy: (value: WatchDraft) => void; ineligible: (code: string) => string;
+  checks?: ObservationCheck[];
+  onVerify: (value: string, checks?: ObservationCheck[]) => void; onCopy: (value: WatchDraft) => void; ineligible: (code: string) => string;
 }) {
   const last = previous?.content.workspace?.draft || legacyDraft(previous?.content.private.toolEvidence);
   const picks = last.selected;
   const [quotes, setQuotes] = useState<Map<string, Observation>>();
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [tracking, setTracking] = useState<Track[]>();
+  const [trackingFailed, setTrackingFailed] = useState(false);
   const sourceDate = previous?.date;
   const revision = previous?.revision;
+  useEffect(() => {
+    if (!sourceDate) return undefined;
+    const controller = new AbortController();
+    setTracking(undefined); setTrackingFailed(false);
+    request.get<Track[]>('/review/notebook/tracking', { params: { date }, signal: controller.signal, autoShowError: false })
+      .then(({ data }) => { if (!controller.signal.aborted) setTracking(data); })
+      .catch(() => { if (!controller.signal.aborted) setTrackingFailed(true); });
+    return () => controller.abort();
+  }, [date, sourceDate, revision, attempt]);
   useEffect(() => {
     if (!picks.length || !sourceDate) return undefined;
     const controller = new AbortController();
@@ -164,7 +181,13 @@ export function PreviousObservations({
   const entries = new Set(picks.flatMap((pick) => results.map((value) => prefix(pick) + value)));
   const structured = (line: string) => entries.has(line);
   const checked = new Set(lines.filter(structured));
-  const reviewed = picks.filter((pick) => results.some((v) => v !== '待核实' && checked.has(prefix(pick) + v))).length;
+  const checkFor = (code: string) => checks.find((r) => r.tsCode === code && r.sourceDate === sourceDate && r.revision === revision);
+  const isSelected = (pick: WatchDraft['selected'][number], value: string) => {
+    const record = checkFor(pick.tsCode);
+    if (record) return record.verdict === value;
+    return !checks.some((r) => r.tsCode === pick.tsCode && r.sourceDate === sourceDate) && checked.has(prefix(pick) + value);
+  };
+  const reviewed = picks.filter((pick) => results.some((v) => v !== '待核实' && isSelected(pick, v))).length;
   const carry = (rows: typeof picks) => {
     const next = { ...draft, selected: [...draft.selected], notes: { ...draft.notes } };
     rows.forEach((pick) => {
@@ -186,6 +209,11 @@ export function PreviousObservations({
       {picks.map((pick) => {
         const key = prefix(pick);
         const quote = quotes?.get(pick.tsCode);
+        const record = checkFor(pick.tsCode);
+        const saveCheck = (value: string, next?: ObservationCheck) => {
+          const remaining = checks.filter((r) => r !== record);
+          onVerify(value, next ? [...remaining, next] : remaining);
+        };
         const carried = draft.selected.some((item) => item.tsCode === pick.tsCode);
         const reason = carried ? '' : ineligible(pick.tsCode);
         return (
@@ -198,14 +226,14 @@ export function PreviousObservations({
             {quote ? (
               <div className="desk-links">
                 <span className={changeClass(quote.pct)}>{`收盘 ${numberText(quote.close)}${quote.pct == null ? '' : `（${numberText(quote.pct, 2, true)}%）`}`}</span>
-                {quote.priorHigh != null && <span>{`前日最高 ${numberText(quote.priorHigh)}`}</span>}
+                {quote.priorHigh != null && <span>{`上一交易日最高 ${numberText(quote.priorHigh)}`}</span>}
                 {quote.volumeRatio != null && <span>{`前 5 日均量的 ${numberText(quote.volumeRatio)} 倍`}</span>}
               </div>
             ) : !failed && <small>{quotes ? '当日无有效行情' : '正在核对行情…'}</small>}
             {last.riskNotes[pick.tsCode] && <small>{`${previous?.date} 风险记录：${last.riskNotes[pick.tsCode]}`}</small>}
             <div role="group" aria-label={`${pick.name}上次观察验证`} className="desk-verdict">
               {results.map((value) => {
-                const selected = checked.has(key + value);
+                const selected = isSelected(pick, value);
                 return (
                   <Button
                     key={value}
@@ -214,8 +242,18 @@ export function PreviousObservations({
                     aria-pressed={selected}
                     onClick={() => {
                       const rest = lines.filter((line) => !results.some((v) => line === key + v));
-                      if (!selected) onVerify([...(verification ? rest : []), key + value].join('\n'));
-                      else onVerify(rest.join('\n'));
+                      if (selected) saveCheck(rest.join('\n'));
+                      else {
+                        saveCheck([...(verification ? rest : []), key + value].join('\n'), {
+                          tsCode: pick.tsCode,
+                          sourceDate: previous!.date,
+                          revision: previous!.revision,
+                          condition: last.notes[pick.tsCode] || '',
+                          verdict: value,
+                          ...(value === '触发' ? { triggerDate: record?.triggerDate || date } : {}),
+                          ...(value === '失效' ? { triggerDate: record?.triggerDate, invalidDate: date } : {}),
+                        });
+                      }
                     }}
                   >
                     {value}
@@ -223,10 +261,93 @@ export function PreviousObservations({
                 );
               })}
             </div>
+            {record && (['triggerDate', 'invalidDate'] as const).map((field) => record[field] && (
+              <label key={field} htmlFor={`${pick.tsCode}-${field}`}>
+                {field === 'triggerDate' ? '首次触发日' : '失效日'}
+                <input
+                  id={`${pick.tsCode}-${field}`}
+                  type="date"
+                  min={record.sourceDate}
+                  max={date}
+                  value={record[field]}
+                  onChange={(e) => {
+                    const day = e.target.value;
+                    if (day > record.sourceDate && day <= date
+                        && !(field === 'triggerDate' && record.invalidDate && day > record.invalidDate)
+                        && !(field === 'invalidDate' && record.triggerDate && day < record.triggerDate)) {
+                      saveCheck(verification, { ...record, [field]: day });
+                    }
+                  }}
+                />
+              </label>
+            ))}
             {reason && <small>{reason}</small>}
           </div>
         );
       })}
+      {trackingFailed && <Alert type="warning" message="观察表现暂时不可用" action={<Button size="small" onClick={() => setAttempt(attempt + 1)}>重试</Button>} />}
+      {!!tracking?.length && (
+      <details open>
+        <summary>最近五篇复盘的观察表现</summary>
+        <p className="review-caption">从观察日收盘起按日涨跌幅累计，截止本次复盘日。停牌或数据缺失时不补算。</p>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', minWidth: 440, textAlign: 'left' }}>
+            <thead>
+              <tr>
+                <th>观察日</th>
+                <th>股票</th>
+                {[1, 3, 5].map((n) => (
+                  <th key={n}>
+                    {`第 ${n} 日`}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {tracking.map((row) => (
+                <tr key={row.sourceDate + row.tsCode}>
+                  <td><Link href={`/review/?date=${row.sourceDate}`}>{row.sourceDate}</Link></td>
+                  <td>
+                    {row.name}
+                    {' '}
+                    {row.tsCode}
+                  </td>
+                  {[1, 3, 5].map((n) => {
+                    const value = row.returns[n - 1];
+                    const blank = value === undefined ? '未到期' : '缺数据';
+                    return <td key={n} title={row.sessions[n - 1]} className={changeClass(value ?? null)}>{value == null ? blank : `${numberText(value, 2, true)}%`}</td>;
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+      )}
+      {!!checks.length && (
+      <details>
+        <summary>核对时的原始条件和版本</summary>
+        {checks.map((row) => (
+          <p key={row.sourceDate + row.tsCode + row.revision}>
+            {row.sourceDate}
+            {' '}
+            版本
+            {' '}
+            {row.revision}
+            {' '}
+            {row.tsCode}
+            {' '}
+            {row.condition || '未填写条件'}
+            {' '}
+            {row.verdict}
+            {' '}
+            {row.triggerDate && `首次触发 ${row.triggerDate}`}
+            {' '}
+            {row.invalidDate && `失效 ${row.invalidDate}`}
+          </p>
+        ))}
+      </details>
+      )}
       {picks.length > 1 && <Button disabled={picks.every((pick) => !!ineligible(pick.tsCode) || draft.selected.some((row) => row.tsCode === pick.tsCode))} onClick={() => carry(picks)}>沿用全部可加入的观察</Button>}
       <details>
         <summary>补充验证说明</summary>

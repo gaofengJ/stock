@@ -294,8 +294,8 @@ versioned worker entry point and must be deployed together with this policy chan
 ## 新浪新闻延迟时的本机补采
 
 主投递仍使用 `bloomberg-news.yml`。新浪补采沿用现有的 `sina_relay.py` 和
-`feed_receiver.py`。生产、新闻就绪、投递三个开关都打开时，每小时第 02、07、12 分等
-检查新浪快照的 `generated_at`。不足 8 分钟直接跳过。达到 8 分钟才请求公开滚动列表，
+`feed_receiver.py`。生产、新闻就绪、投递三个开关都打开时，每小时第 04、09、14 分等
+检查新浪快照的 `generated_at`。不足 4 分钟直接跳过。达到 4 分钟才请求公开滚动列表，
 交付前再检查一次，使用原接收端的校验、文件锁和原子替换，随后由已有 wakeup 任务入库。
 补采不使用 GitHub 凭据，不会更新彭博、译文或掩盖调度故障。切换到批次拉取模式前须停用此计时器。
 
@@ -311,7 +311,10 @@ journalctl -u stock-news-sina-fallback.service -n 10 -o cat
 
 停用时执行 `systemctl disable --now stock-news-sina-fallback.timer`。原调度及入库任务独立运行。
 
-## Windows 新闻补采
+GitHub 自带的 `bloomberg-news.yml` 每小时第 02、07、12 分等请求运行，每 5 分钟一轮。
+GitHub 可能延后或跳过计划，检查真实运行时间和两路快照，不以 cron 配置代替交付验收。
+
+## Windows 新闻补采（可选，常规部署不启用）
 
 在已有 `stock-production-admin` SSH 配置、可访问两个公开源的电脑上，用当前登录账号运行
 `./Install-DesktopNewsFallback.ps1 -Pythonw <pythonw.exe 的完整路径>`。使用 Python 3.12，

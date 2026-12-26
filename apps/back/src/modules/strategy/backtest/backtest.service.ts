@@ -67,6 +67,43 @@ export function resolveAction(
   return [cash, shares, Number(event.record_date)];
 }
 
+// One outcome per signal. Orders use the preceding close's positions, before exits.
+export function traceSignals(
+  input: Replay,
+  breakdown: Record<string, string[]>[],
+  frame: {
+    daily: { positions: Record<string, number> }[];
+    trades: { side: string; date: string; code: string }[];
+    skips: { side: string; date: string; code: string; reason: string }[];
+  },
+) {
+  const outcomes = new Map<string, string>();
+  for (const row of frame.skips) {
+    if (row.side === 'B') outcomes.set(row.date + row.code, row.reason);
+  }
+  for (const row of frame.trades) {
+    if (row.side === 'B') outcomes.set(row.date + row.code, '买入成交');
+  }
+  return input.days.map((date, i) => {
+    const entry = input.days[i + 1];
+    const held = frame.daily[i].positions;
+    const groups = { ...breakdown[i] };
+    let slots = input.options.positions - Object.keys(held).length;
+    for (const code of input.top[i]) {
+      let reason: string;
+      if (!entry) reason = '区间结束';
+      else if (held[code]) reason = '已持有';
+      else if (slots === 0) reason = '仓位已满';
+      else {
+        slots -= 1;
+        reason = outcomes.get(entry + code) || '未取得成交记录';
+      }
+      (groups[reason] ??= []).push(code);
+    }
+    return { date, entry, groups };
+  });
+}
+
 @Injectable()
 export class BacktestService {
   private readonly logger = new Logger(BacktestService.name);
@@ -200,10 +237,8 @@ export class BacktestService {
     q: BacktestDto,
     progress: (message: string, percent: number) => void,
   ) {
-    const { input, names, benchmark, signalCount } = await this.market.load(
-      q,
-      progress,
-    );
+    const { input, names, benchmark, signalCount, breakdown, dataVersion } =
+      await this.market.load(q, progress);
     // Replaying a dividend can change subsequent share sizing and thus later holdings.
     for (let i = 0; i < 8; i += 1) {
       progress(i ? '正在核对权息和资金变化' : '正在运行 RQAlpha', 86 + i);
@@ -223,7 +258,17 @@ export class BacktestService {
               );
           }
         }
-        return { ...frame, options: q, names, benchmark, signalCount };
+        return {
+          ...frame,
+          options: q,
+          names,
+          benchmark,
+          signalCount,
+          dataVersion,
+          rulesVersion: '2026-12-27.1',
+          generatedAt: new Date().toISOString(),
+          signals: traceSignals(input, breakdown, frame),
+        };
       }
       progress(`正在核实 ${frame.missing.length} 条持仓权息记录`, 87 + i);
       input.actions = await this.addActions(input, frame.missing);

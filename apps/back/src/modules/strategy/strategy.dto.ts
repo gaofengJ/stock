@@ -20,31 +20,7 @@ function queryBoolean(value: unknown) {
   return value;
 }
 
-export class StrategyListQueryDto {
-  @IsOptional() @IsIn(['original', 'optimized']) variant?:
-    | 'original'
-    | 'optimized';
-
-  @IsOptional()
-  @Transform(({ obj, key }) => queryBoolean(obj[key]))
-  @IsBoolean()
-  includeTiming?: boolean;
-
-  @IsOptional()
-  @Transform(({ obj, key }) => queryBoolean(obj[key]))
-  @IsBoolean()
-  includeLabels?: boolean;
-
-  @IsOptional() @Matches(/^88[156]\d{3}\.TI$/) sector?: string;
-
-  @ApiProperty({ description: '日期' })
-  @IsDateString()
-  date: string;
-
-  @ApiProperty({ description: '策略类型' })
-  @IsEnum(EStrategyType)
-  strategyType: string;
-
+export class StrategyFiltersDto {
   @ApiProperty({
     description: '形态日自由流通换手率须严格大于该百分比，默认5',
     required: false,
@@ -122,6 +98,32 @@ export class StrategyListQueryDto {
   @Transform(({ obj, key }) => queryBoolean(obj[key]))
   @IsBoolean()
   expandingVolume?: boolean;
+}
+
+export class StrategyListQueryDto extends StrategyFiltersDto {
+  @IsOptional() @IsIn(['original', 'optimized']) variant?:
+    | 'original'
+    | 'optimized';
+
+  @IsOptional()
+  @Transform(({ obj, key }) => queryBoolean(obj[key]))
+  @IsBoolean()
+  includeTiming?: boolean;
+
+  @IsOptional()
+  @Transform(({ obj, key }) => queryBoolean(obj[key]))
+  @IsBoolean()
+  includeLabels?: boolean;
+
+  @IsOptional() @Matches(/^88[156]\d{3}\.TI$/) sector?: string;
+
+  @ApiProperty({ description: '日期' })
+  @IsDateString()
+  date: string;
+
+  @ApiProperty({ description: '策略类型' })
+  @IsEnum(EStrategyType)
+  strategyType: string;
 }
 
 export class StrategyChartQueryDto extends StrategyListQueryDto {

@@ -44,10 +44,10 @@ export function recoveryDifferences(server: NotebookContent, draft: LocalNoteboo
   const { workspace } = local;
   if (workspace) {
     const base = server.workspace || emptyWorkspace();
-    (['draft', 'items'] as const).forEach((key) => {
+    (['draft', 'items', 'checks'] as const).forEach((key) => {
       group(
         key,
-        key === 'draft' ? '观察名单、条件与计划（整组）' : '收录素材（整组）',
+        { draft: '观察名单、条件与计划（整组）', checks: '观察核对记录', items: '收录素材（整组）' }[key],
         base[key],
         workspace[key],
         (value) => ({

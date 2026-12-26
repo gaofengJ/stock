@@ -124,6 +124,24 @@ describe('current reduction periods across platform risk consumers', () => {
       {} as any,
     );
     const result = await service.risk({ date, code: '000001.SZ' });
+    const historical = await service.risk({
+      date,
+      code: '000001.SZ',
+      riskScope: 'review',
+    });
+    expect(historical.reductionDate).toBe(date);
+    expect(historical.items.some((r) => r.holderName === '股东乙')).toBe(false);
+    expect(historical.currentWarnings).toContainEqual({
+      tsCode: '000001.SZ',
+      announcementDate: '2026-10-01',
+    });
+    expect(read).toHaveBeenCalledWith(
+      'reduction_plans',
+      { asOf: date },
+      undefined,
+      expect.any(Array),
+      true,
+    );
     expect(result.items).toHaveLength(2);
     expect(result.items[0].holderName).toBe('股东乙');
     expect(new Set(result.items.map((r) => r.recordId)).size).toBe(

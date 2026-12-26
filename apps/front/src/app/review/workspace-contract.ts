@@ -10,7 +10,20 @@ export interface CollectedItem {
   title: string; url: string; note: string; createdAt: string;
   code?: string; name?: string; includeInArticle?: boolean;
 }
-export interface ReviewWorkspace { draft: WatchDraft; items: CollectedItem[] }
+export interface ObservationCheck {
+  tsCode: string;
+  sourceDate: string;
+  revision: number;
+  condition: string;
+  verdict: string;
+  triggerDate?: string;
+  invalidDate?: string;
+}
+export interface ReviewWorkspace {
+  checks?: ObservationCheck[];
+  draft: WatchDraft;
+  items: CollectedItem[];
+}
 export const emptyWorkspace = (): ReviewWorkspace => ({
   draft: {
     selected: [], notes: {}, riskNotes: {}, focus: '', exit: '', reason: '',
@@ -35,7 +48,32 @@ export function validateWorkspace(input: unknown): ReviewWorkspace {
     };
   });
   if (items.some((item) => !item.id) || new Set(items.map((item) => item.id)).size !== items.length) throw Error('素材标识重复或为空');
+  let checks: ObservationCheck[] | undefined;
+  if (value.checks !== undefined) {
+    if (!Array.isArray(value.checks) || value.checks.length > 1000) throw Error('核对记录无效');
+    checks = value.checks.map((raw) => {
+      const check = object(raw);
+      const day = (v: unknown) => {
+        const text = bounded(v, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw Error('核对日期无效');
+        return text;
+      };
+      const verdict = bounded(check.verdict, 4);
+      if (!['触发', '未触发', '失效', '待核实'].includes(verdict)
+          || !Number.isSafeInteger(check.revision) || Number(check.revision) < 1) throw Error('核对记录无效');
+      return {
+        tsCode: code(check.tsCode),
+        sourceDate: day(check.sourceDate),
+        revision: Number(check.revision),
+        condition: bounded(check.condition, 2000),
+        verdict,
+        ...(check.triggerDate ? { triggerDate: day(check.triggerDate) } : {}),
+        ...(check.invalidDate ? { invalidDate: day(check.invalidDate) } : {}),
+      };
+    });
+  }
   return {
+    ...(checks ? { checks } : {}),
     draft: {
       selected, notes: records(draft.notes), riskNotes: records(draft.riskNotes), focus: bounded(draft.focus, 2000), exit: bounded(draft.exit, 2000), reason: bounded(draft.reason, 2000),
     },
@@ -53,5 +91,5 @@ export function mergeCollected(workspace: ReviewWorkspace, additions: CollectedI
       items[existing] = { ...previous, url: item.url, createdAt: item.createdAt };
     }
   });
-  return validateWorkspace({ items, draft: workspace.draft });
+  return validateWorkspace({ ...workspace, items });
 }

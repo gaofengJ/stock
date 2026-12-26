@@ -21,6 +21,10 @@ export interface BacktestResult {
   daily: Day[];
   benchmark: number[] | null;
   signalCount: number;
+  generatedAt: string;
+  dataVersion: string;
+  rulesVersion: string;
+  signals: { date: string; entry?: string; groups: Record<string, string[]> }[];
   names: Record<string, string>;
   trades: Trade[];
   skips: Event[];
@@ -61,6 +65,108 @@ function download(result: BacktestResult, tab: string) {
   a.download = `${name}-${result.options.strategyType}${result.options.variant === 'optimized' ? '-优化版' : ''}-${daily[0].date}-${daily[daily.length - 1].date}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function saveExperiment(result: BacktestResult) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(result)], { type: 'application/json' }));
+  link.download = `回测-${result.options.strategyType}-${result.options.variant || 'original'}-${result.daily[0].date}-${result.daily.at(-1)?.date}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+const parameterLabels: Record<string, string> = {
+  strategyType: '策略',
+  variant: '版本',
+  date: '截止日',
+  startDate: '起始日',
+  days: '交易日数',
+  capital: '初始资金',
+  positions: '最多持仓',
+  holding: '持有天数',
+  rank: '排序',
+  sector: '板块',
+  entry: '买入时点',
+  cashMode: '现金不足时',
+  minAmount: '最低成交额（亿）',
+  minTurnoverRateF: '换手率门槛（%）',
+  stopLoss: '止损（%）',
+  takeProfit: '止盈（%）',
+  commission: '佣金（%）',
+  minimum: '最低佣金（元）',
+  stamp: '印花税（%）',
+  transfer: '过户费（%）',
+  slippage: '滑点（%）',
+  breakoutDays: '突破周期',
+  volumeDays: '均量周期',
+  volumeMultiple: '放量倍数',
+  pullbackDays: '回踩周期',
+  pullbackBelow: '回踩下限',
+  pullbackAbove: '回踩上限',
+  contractionRatio: '缩量比例',
+  fiveMaMode: '均线模式',
+  bullish: '收阳',
+  expandingVolume: '放量',
+  aboveMa5: '站上五日线',
+};
+
+function SignalDetails({ result }: { result: BacktestResult }) {
+  const [reason, setReason] = useState('');
+  const totals: Record<string, number> = {};
+  result.signals.forEach(({ groups }) => {
+    Object.entries(groups).forEach(([label, codes]) => {
+      if (codes.length) totals[label] = (totals[label] || 0) + codes.length;
+    });
+  });
+  const rows = result.signals.filter(({ groups }) => !reason || groups[reason]?.length);
+  return (
+    <details className="bt-signals">
+      <summary>
+        查看
+        {result.signalCount.toLocaleString()}
+        {' '}
+        个信号的去向
+      </summary>
+      <div className="bt-details">
+        <Button size="small" type={!reason ? 'primary' : 'default'} onClick={() => setReason('')}>全部</Button>
+        {Object.entries(totals).map(([label, count]) => (
+          <Button size="small" type={reason === label ? 'primary' : 'default'} key={label} onClick={() => setReason(label)}>
+            {label}
+            {' '}
+            {count}
+          </Button>
+        ))}
+      </div>
+      <p>按信号日归类，每条只计一次。卖出顺延单独列在未成交与权息中。</p>
+      <Table
+        size="small"
+        rowKey="date"
+        dataSource={rows}
+        pagination={{ pageSize: 10, showSizeChanger: false, hideOnSinglePage: true }}
+        columns={[
+          { title: '信号日', dataIndex: 'date', width: 110 },
+          {
+            title: '买入日', dataIndex: 'entry', width: 110, render: (day) => day || '区间外',
+          },
+          {
+            title: '原因和股票',
+            render: (_, row) => Object.entries(row.groups).filter(([label, codes]) => codes.length && (!reason || label === reason)).map(([label, codes]) => (
+              <details key={label}>
+                <summary>
+                  {label}
+                  {' '}
+                  {codes.length}
+                  {' '}
+                  只
+                </summary>
+                {codes.map((c) => `${result.names[c] || ''} ${c}`).join('、')}
+              </details>
+            )),
+          },
+        ]}
+      />
+    </details>
+  );
 }
 
 export default function BacktestReport({ result, onStock }: {
@@ -116,6 +222,7 @@ export default function BacktestReport({ result, onStock }: {
         <span>{`${signalCount.toLocaleString()} 个选股信号`}</span>
         {options.variant === 'optimized' && <span>{`${options.strategyType === 'volumeBreakout' ? '优化版 B' : '优化版'}，计划持有${options.holding}日`}</span>}
         <span>{engine}</span>
+        <Button size="small" onClick={() => saveExperiment(result)}>保存完整回测</Button>
       </div>
       {!trades.length && <Alert type="info" showIcon message={signalCount ? '区间内没有成交，请检查买入条件、可用资金及未成交记录。' : '区间内没有符合策略的信号，资金保持空仓。'} />}
       {!benchmark && <Alert type="warning" message="区间内上证综指数据不完整，仅展示策略结果。" />}
@@ -127,6 +234,20 @@ export default function BacktestReport({ result, onStock }: {
           </div>
         ))}
       </div>
+      <details className="bt-parameters">
+        <summary>实验参数和行情批次</summary>
+        <div className="bt-details">
+          {Object.entries(options).map(([key, value]) => (
+            <span key={key}>
+              {parameterLabels[key] || key}
+              {' '}
+              {String(value)}
+            </span>
+          ))}
+        </div>
+        <p style={{ overflowWrap: 'anywhere' }}>{`规则版本 ${result.rulesVersion}，行情批次 ${result.dataVersion}，生成时间 ${new Date(result.generatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（北京时间）`}</p>
+      </details>
+      {result.signals && <SignalDetails result={result} />}
       <div className="bt-chart">
         <Segmented aria-label="图表指标" value={mode} onChange={setMode} options={[{ value: 'return', label: '累计收益' }, { value: 'drawdown', label: '回撤' }]} />
         {/* ECharts merges series by default. The drawdown view must drop the benchmark return. */}

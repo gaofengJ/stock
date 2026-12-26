@@ -90,7 +90,7 @@ function Report({
   const interacted = useRef(false);
   const update: typeof updateDraft = (patch) => { interacted.current = true; updateDraft(patch); };
   const needsCandidates = requested || draft.selected.length > 0 || !!panels?.hasPicks || !!items?.some((item) => item.kind === 'stock');
-  const risk = useWorkbench('risk', { date }, !!data);
+  const risk = useWorkbench('risk', { date, riskScope: 'review' }, !!data);
   useEffect(() => {
     if (!needsCandidates) return undefined;
     const abort = new AbortController(); let active = true;
@@ -103,6 +103,16 @@ function Report({
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; abort.abort(); };
   }, [date, attempt, refresh, needsCandidates]);
+  const riskData = risk.data || data;
+  const riskSources = riskData?.sources || [];
+  const gaps = riskSources.filter((s: any) => s.state !== 'ready');
+  const strategyCoverage = (data?.strategies || []).filter((s: any) => s.state === 'ready').length;
+  const warningDates = new Map<string, string>((riskData?.currentWarnings || []).map((item: any) => [item.tsCode, item.announcementDate]));
+  const coverage = `策略 ${strategyCoverage}/${data?.strategies?.length || 0}，风险资料 ${riskSources.length - gaps.length}/${riskSources.length}，截至 ${date}`;
+  const sourceLabels: Record<string, string> = {
+    stock_st: '风险警示', st: 'ST 历史', suspend_d: '停复牌', stk_shock: '异常波动', stk_high_shock: '严重异常波动', stk_alert: '交易所提示', reduction_plans: '减持计划',
+  };
+  const missing = gaps.map((s:any) => sourceLabels[s.source] || s.source).join('、');
   const blocked = (row: any) => row.risk?.state === 'excluded' || risk.data?.items?.some((r: any) => r.tsCode === row.tsCode && (['ST', '停牌'].includes(r.type) || currentReduction(r, date)));
   const rows: any[] = data?.items || [];
   const eligible = rows.filter((r) => r.capState === 'within' && !blocked(r));
@@ -195,7 +205,7 @@ function Report({
     if (row.capState !== 'within') return '市值条件不符，请重新确认';
     return '风险资料待核验';
   };
-  const candidateRecord = [`研究日期：${date}`, ...chosen.map(({ name, tsCode, row }) => `${name} ${tsCode}\n策略：${row?.strategies?.map((v: any) => v.label).join('、') || '待确认'}\n观察与触发：${draft.notes[tsCode] || '未填写'}\n风险核验：${draft.riskNotes[tsCode] || '未记录'}；${riskLabel(row)}`), ...(!chosen.length ? ['当前未选观察股票。'] : []), ...([draft.focus, draft.exit, draft.reason].some(Boolean) ? [`此前浏览器计划（供核对）：\n${[draft.focus, draft.exit, draft.reason].filter(Boolean).join('\n')}`] : [])].join('\n\n');
+  const candidateRecord = [`研究日期：${date}`, coverage, ...(missing ? [`待补齐资料：${missing}`] : []), ...chosen.map(({ name, tsCode, row }) => `${name} ${tsCode}\n策略：${row?.strategies?.map((v: any) => v.label).join('、') || '待确认'}\n观察与触发：${draft.notes[tsCode] || '未填写'}\n风险核验：${draft.riskNotes[tsCode] || '未记录'}；${riskLabel(row)}`), ...(!chosen.length ? ['当前未选观察股票。'] : []), ...([draft.focus, draft.exit, draft.reason].some(Boolean) ? [`此前浏览器计划（供核对）：\n${[draft.focus, draft.exit, draft.reason].filter(Boolean).join('\n')}`] : [])].join('\n\n');
   useEffect(() => { if (capture && ready && data && interacted.current) capture(candidateRecord); }, [capture, ready, candidateRecord, data]);
   let sortCaption = '当前使用候选原始顺序';
   if (sortOrder === 'ascend') sortCaption = '当前按流通市值从小到大排列';
@@ -249,6 +259,8 @@ function Report({
           title: '数据与核验说明',
           paragraphs: [
             '人工记录仅为本次复盘笔记；风险资料状态单独列示。请结合公告原文记录减持、重大利空及财务审计等事项的核验结论与时间。',
+            coverage,
+            ...riskSources.map((s: any) => `${sourceLabels[s.source] || s.source} ${s.state === 'ready' ? '已就绪' : '待补齐'} ${s.fetchedAt ? beijingTime(s.fetchedAt) : '尚无更新时间'}`),
             `数据说明：${data?.riskNote || '候选资料尚未取得。'} 历史日期按当前可用资料回看。`,
             ...(data && !data.complete ? ['部分策略未取得结果，候选范围不完整。'] : []),
           ],
@@ -355,6 +367,24 @@ function Report({
               {simple && <Button loading={loading} onClick={() => setAttempt((v) => v + 1)}>更新候选数据</Button>}
             </div>
             {error && <Alert className="review-candidate-notice" type="error" showIcon message={error} description={data ? '当前仍展示上次取得的候选；观察名单和草稿已保留。' : '可以继续填写计划并导出草稿。'} action={<Button onClick={() => setAttempt((v) => v + 1)}>重试</Button>} />}
+            {data && (
+            <div role="status" className="review-caption">
+              <strong>{coverage}</strong>
+              {missing && (
+              <div>
+                仍待补齐
+                {missing}
+                ，筛选结果可能变化。请保留人工核验。
+              </div>
+              )}
+              {riskData?.currentSource && (
+              <div>
+                复盘日后新增的减持提醒单独展示，不参与历史排除。
+                {riskData.currentSource.state !== 'ready' && '当前提醒待更新。'}
+              </div>
+              )}
+            </div>
+            )}
             {data && !data.complete && <Alert className="review-candidate-notice" type="warning" showIcon message="部分策略未取得结果，候选范围不完整" description="可继续记录计划，稍后点击“更新候选数据”重试。" />}
             <div className="review-counts">
               <span>{`策略命中（去重） ${data ? rows.length : '—'} 只`}</span>
@@ -474,6 +504,7 @@ function Report({
                     width: 180,
                     render: (_, r: any) => (
                       <div className="review-risk-cell">
+                        {warningDates.has(r.tsCode) && <Tag color="gold">{`后续减持公告 ${warningDates.get(r.tsCode)}，仅提醒`}</Tag>}
                         <RiskTags data={risk.data} code={r.tsCode} date={date} prefix={<Tag color={blocked(r) ? 'red' : 'orange'}>{blocked(r) ? '已知风险排除' : '待核验'}</Tag>} />
                       </div>
                     ),
@@ -692,7 +723,7 @@ function Report({
       <Modal title="复盘说明" open={helpOpen} onCancel={() => setHelpOpen(false)} footer={<Button onClick={() => setHelpOpen(false)}>知道了</Button>}>
         <div className="review-help-content">
           <p>候选使用全部策略默认参数，合并重复股票。观察数量不限，限定总市值小于200亿元，排除已知ST、停牌，以及已核实的待开始或进行中减持计划。</p>
-          <p>行情截至所选交易日收盘，公告按当日已披露信息筛选。历史日期使用当前可用资料回看；人工核验记录不会改变系统风险资料状态。</p>
+          <p>行情截至所选交易日收盘，公告按当日已披露信息筛选。复盘日后披露的减持提醒不参与历史筛选。人工核验记录不会改变系统风险资料状态。</p>
           <p>{capture ? '点击“保存复盘”后，观察名单和备注可用同一账号跨设备读取。' : '计划按账号和交易日期保存在当前浏览器。打开预览可导出 Markdown 文件备份。'}</p>
           <p>策略命中数量可能重叠，可使用候选表上方的策略筛选。</p>
           <Space wrap>{data?.strategies.map((s: any) => <Tag key={s.key}>{`${s.label}：${s.count ?? '暂不可用'}`}</Tag>)}</Space>

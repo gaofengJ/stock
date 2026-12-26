@@ -207,9 +207,9 @@ function StrategyPage() {
               {profile && <span className="strategy-caption">{`${profile.name}默认计划持有${profile.holding}日，${profile.exit ? '动态止盈止损' : '到期收盘卖出'}`}</span>}
             </Space>
           )}
-          <StrategyRules key={strategy + variant} profile={profile} strategy={strategy} options={view === 'performance' || profile ? trendDefaults : options} minTurnoverRateF={view === 'performance' ? 5 : minTurnoverRateF} />
-          {hasTurnoverFilter && view !== 'performance' && <TurnoverFilter key={`${strategy}-${minTurnoverRateF}`} value={minTurnoverRateF} onChange={(value) => updateQuery({ [turnoverQueryKey(strategy)]: String(value), code: undefined })} />}
-          {!profile && isTrendStrategy(strategy) && view !== 'performance' && <TrendParameters key={`${strategy}-${optionKey}`} strategy={strategy} value={options} onChange={(value) => updateQuery({ ...writeStrategyOptions(value), code: undefined })} />}
+          <StrategyRules key={strategy + variant} profile={profile} strategy={strategy} options={profile ? trendDefaults : options} minTurnoverRateF={profile ? 5 : minTurnoverRateF} />
+          {hasTurnoverFilter && <TurnoverFilter key={`${strategy}-${minTurnoverRateF}`} value={minTurnoverRateF} onChange={(value) => updateQuery({ [turnoverQueryKey(strategy)]: String(value), code: undefined })} />}
+          {!profile && isTrendStrategy(strategy) && <TrendParameters key={`${strategy}-${optionKey}`} strategy={strategy} value={options} onChange={(value) => updateQuery({ ...writeStrategyOptions(value), code: undefined })} />}
           {needsCandidates && (
           <Space size={[24, 12]} wrap>
             <Space>
@@ -281,6 +281,7 @@ function StrategyPage() {
         <div hidden={view !== 'comparison'}><CandidateComparison loadingCandidates={loadingCandidates} date={date} allCandidates={tableLoading || !listCurrent ? [] : items} candidates={tableLoading ? [] : decorated} active={view === 'comparison'} strategies={navList} onStock={openStock} /></div>
         {!needsCandidates && !!strategy && !!date && (
           <StrategyBacktest
+            filters={profile ? {} : { ...(isTrendStrategy(strategy) ? options : {}), ...(hasTurnoverFilter ? { minTurnoverRateF } : {}) }}
             profile={profile}
             strategy={strategy}
             date={date}
@@ -291,7 +292,7 @@ function StrategyPage() {
           />
         )}
         <StockChart navigation={chartList} onNavigate={setSelectedStock} stock={selectedStock} date={date} strategy={strategy} options={{ ...chartOptions, ...(hasTurnoverFilter ? { minTurnoverRateF } : {}) }} onClose={() => setSelectedStock(null)} />
-        <StockChart navigation={chartList} onNavigate={setObservation} stock={observation} date={observation?.date || date} strategy={strategy} options={profile ? chartOptions : trendDefaults} onClose={() => setObservation(null)} />
+        <StockChart navigation={chartList} onNavigate={setObservation} stock={observation} date={observation?.date || date} strategy={strategy} options={{ ...chartOptions, ...(hasTurnoverFilter ? { minTurnoverRateF } : {}) }} onClose={() => setObservation(null)} />
       </div>
     </Layout>
   );

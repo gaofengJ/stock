@@ -421,7 +421,7 @@ export class BasicSnapshotService implements OnModuleInit {
               : source === 'reduction_plans'
               ? await publicReductionPlans(
                   undefined,
-                  undefined,
+                  typeof params.asOf === 'string' ? params.asOf : undefined,
                   {
                     read: async (id, date) => {
                       const saved = await this.db.manager
@@ -523,7 +523,9 @@ export class BasicSnapshotService implements OnModuleInit {
             error: null,
             retryAt: new Date(
               Date.now() +
-                (source === 'reduction_plans' ? 15 * 60000 : 6 * 3600000),
+                (source === 'reduction_plans' && !params.asOf
+                  ? 15 * 60000
+                  : 6 * 3600000),
             ),
           };
         } catch (e) {
