@@ -12,6 +12,7 @@ import { copyText } from '@/utils/clipboard';
 import { numberText } from '@/utils/format';
 
 export type BriefFacts = {
+  notice?: string;
   market?: MarketStats | null; fact: string; change: string;
   amounts: (number | null)[]; leaders: string[];
 };
@@ -151,6 +152,7 @@ export default function ReviewBrief({
     >
       <div className="brief-layout">
         <div className="brief-controls">
+          {facts.notice && <Alert type="warning" message={facts.notice} description="快报只包含当前可用数据。需要补齐时，请返回复盘页重新获取。" />}
           <span>只在本机排版，修改仅应用于本次快报。请在分享前核对预览。</span>
           <Segmented aria-label="长图配色" value={theme} onChange={setTheme} options={['浅色', '深色']} />
           <div>市场判断</div>

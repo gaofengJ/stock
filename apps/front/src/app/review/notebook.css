@@ -166,3 +166,6 @@ body:has(.notebook-preview-open) .platform-content:has(.review-page) { overflow:
 
 .notebook-saved-day { position: relative; display: inline-block; }
 .notebook-saved-day::after { content: ''; position: absolute; bottom: 0; left: 50%; width: 5px; height: 5px; border-radius: 50%; background: var(--ant-color-primary, #1677ff); transform: translateX(-50%); pointer-events: none; }
+.notebook-difference { padding: 12px 0; border-top: 1px solid var(--color-border); }
+.notebook-difference > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; margin-top: 8px; }
+.notebook-difference pre { max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; font: inherit; }

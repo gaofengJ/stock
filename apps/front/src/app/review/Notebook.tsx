@@ -26,6 +26,7 @@ import {
 } from './workspace-contract';
 import NotebookHistory, { NotebookSnapshot, PreviousObservations, useNotebookDates } from './NotebookHistory';
 import StoredImages from './StoredImages';
+import NotebookRecovery from './NotebookRecovery';
 import type { BriefFacts } from './ReviewBrief';
 import ReviewMarketFacts from './ReviewMarketFacts';
 import InvestmentCalendar from '../basic/components/InvestmentCalendar';
@@ -161,7 +162,7 @@ export default function Notebook({
     return () => { active = false; abort.abort(); };
   }, [date, attempt, owner]);
   const persist = useCallback(async () => {
-    if (!snapshot || !dirtyRef.current) return;
+    if (!snapshot || recovery || !dirtyRef.current) return;
     const value: LocalNotebook = {
       revision: snapshot.revision, generation: snapshot.generation || 0, content: current.current, preserveArticle: current.current.article === snapshot.content?.article, savedAt: new Date().toISOString(),
     };
@@ -169,7 +170,7 @@ export default function Notebook({
     const work = writes.current.catch(() => {}).then(() => (dirtyRef.current && editCounter.current === edit ? localNotebook(owner, date, value) : null)).then(() => {});
     writes.current = work;
     try { await work; if (dirtyRef.current && edit === editCounter.current) setPersistedEdit(edit); setLocalError(''); } catch { setLocalError('本机草稿保存失败，请保持页面打开并保存到服务器'); throw Error('本机草稿尚未保存'); }
-  }, [owner, date, snapshot]);
+  }, [owner, date, snapshot, recovery]);
   useEffect(() => {
     if (!dirty || !snapshot) return undefined;
     const timer = window.setTimeout(() => { persist().catch(() => {}); }, 250);
@@ -197,16 +198,16 @@ export default function Notebook({
   const changeWorkspace = useCallback((workspace: ReviewWorkspace) => { try { changed({ ...current.current, workspace: validateWorkspace(workspace) }); } catch (e) { setError(errorMessage(e)); } }, [changed]);
   const changeDraft = useCallback((draft: WatchDraft) => changeWorkspace({ ...(current.current.workspace || emptyWorkspace()), draft }), [changeWorkspace]);
   useEffect(() => {
-    if (!snapshot || !inbox.length) return;
+    if (!snapshot || recovery || !inbox.length) return;
     const original = current.current.workspace || emptyWorkspace();
     try { const next = mergeCollected(original, inbox); if (JSON.stringify(next) !== JSON.stringify(original)) changeWorkspace(next); } catch (e) { setError(errorMessage(e)); }
-  }, [snapshot, inbox, changeWorkspace]);
+  }, [snapshot, recovery, inbox, changeWorkspace]);
   const change = (key: string, value: string) => {
     if (key === 'yesterday' && value.length > 4000) { setError('上次观察验证最多 4000 字，请精简补充说明。'); return; }
     changed({ ...current.current, private: { ...current.current.private, [key]: value } });
   };
   const save = async (): Promise<SavedNotebook | null> => {
-    if (!snapshot || saving.current || researchBusy) return null;
+    if (!snapshot || recovery || saving.current || researchBusy) return null;
     saving.current = true;
     setBusy(true); setError(''); const edit = editCounter.current;
     try {
@@ -555,28 +556,19 @@ export default function Notebook({
       >
         <p>记录和图片尚未同步到服务器。保留本机草稿后，可在本设备返回继续编辑。</p>
       </Modal>
-      <Modal
-        className="review-dialog"
-        centered
-        title="发现服务器版本更新前的本机草稿"
-        open={!!recovery}
-        onCancel={() => setRecovery(null)}
-        footer={(
-          <Space wrap>
-            <Button onClick={() => setRecovery(null)}>继续查看服务器版本</Button>
-            <Button onClick={() => { if (recovery) { changed(recovery.preserveArticle ? { ...recovery.content, article: snapshot?.content?.article } : recovery.content); setRecovery(null); setStatus('已恢复旧草稿供合并，请核对服务器变化后保存'); } }}>恢复草稿供合并</Button>
-          </Space>
-)}
-      >
-        <p>
-          本机草稿基于版本
-          {recovery?.revision}
-          ，服务器当前为版本
-          {snapshot?.revision}
-          。恢复不会立即写入服务器。
-        </p>
-        <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(recovery?.content.private, null, 2)}</pre>
-      </Modal>
+      {recovery && snapshot && (
+        <NotebookRecovery
+          server={content}
+          revision={snapshot.revision}
+          draft={recovery}
+          onClose={() => setRecovery(null)}
+          onRestore={(next) => {
+            changed(next);
+            setRecovery(null);
+            setStatus('已恢复选中内容，请核对后保存');
+          }}
+        />
+      )}
     </div>
   );
 }

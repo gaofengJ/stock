@@ -17,17 +17,17 @@ import { StockLink } from '@/components/StockActions';
 import ReviewMarketNavigation from './ReviewMarketNavigation';
 import type { BriefFacts } from './ReviewBrief';
 import type { ThemeBoard } from '../analysis/limits/theme-review.types';
+import { ThemeResult, themeProgress, watchThemes } from './review-themes';
 
 type Cite = (field: 'marketJudgment' | 'themes', text: string) => void;
 type Snapshot = { date: string | null; market: MarketStats | null };
 const pct = (n: number | null) => (n == null ? '—' : `${numberText(n, 2, true)}%`);
 
-function useFacts<T extends { date: string | null }>(date: string, source: string, enabled = true) {
+function useFacts<T extends { date: string | null }>(date: string, source: string) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ key: string; data?: T }>();
   const key = JSON.stringify([date, source, attempt]);
   useEffect(() => {
-    if (!enabled) return undefined;
     const abort = new AbortController();
     const params = source === 'sectors' ? {
       date, scope: 'all', kind: 'I', period: 20,
@@ -36,12 +36,36 @@ function useFacts<T extends { date: string | null }>(date: string, source: strin
       if (!abort.signal.aborted) setResult({ key, data: data?.date === date ? data : undefined });
     }).catch(() => { if (!abort.signal.aborted) setResult({ key }); });
     return () => abort.abort();
-  }, [date, source, key, enabled]);
-  const data = enabled && key === result?.key ? result.data : undefined;
+  }, [date, source, key]);
+  const data = key === result?.key ? result.data : undefined;
   const fallback = key !== result?.key ? <Skeleton active paragraph={{ rows: 2 }} /> : (
     <Alert type="info" message="所选日期的数据暂缺，仍可编辑笔记" action={<Button size="small" onClick={() => setAttempt((n) => n + 1)}>重试</Button>} />
   );
-  return { data, fallback };
+  return { data, fallback, pending: key !== result?.key };
+}
+
+function useThemes(date: string, enabled: boolean) {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<ThemeResult & { key: string }>();
+  const key = `${date}:${attempt}`;
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const read = async (signal: AbortSignal) => {
+      const response = await marketRequest<ThemeBoard>('theme-review', { date, scope: 'all' }, {
+        signal, timeout: 15000, autoShowError: false,
+      });
+      return response.data;
+    };
+    return watchThemes(date, read, (value) => setResult({ ...value, key }));
+  }, [date, key, enabled]);
+  const current = enabled && result?.key === key ? result : undefined;
+  const progress = themeProgress(current);
+  return {
+    data: current?.board,
+    pending: enabled && progress.waiting,
+    notice: enabled ? progress.notice : '',
+    retry: progress.retry && <Button size="small" onClick={() => setAttempt((n) => n + 1)}>重新获取题材</Button>,
+  };
 }
 
 function Trends({ data, view }: { data: MarketSeries; view: string }) {
@@ -113,8 +137,8 @@ function ReviewMarketFacts({ date, onCite, onBrief }: { date: string; onCite: Ci
   const sectors = allowedPath(user, '/analysis/sectors');
   const otherView = limits ? '题材' : '行业';
   const [view, setView] = useState(overview ? '成交额' : otherView);
-  const { data, fallback } = useFacts<MarketSeries | Snapshot>(date, overview ? 'overview' : 'candidate-environment');
-  const themes = useFacts<ThemeBoard>(date, 'theme-review', limits);
+  const { data, fallback, pending } = useFacts<MarketSeries | Snapshot>(date, overview ? 'overview' : 'candidate-environment');
+  const themes = useThemes(date, limits);
   const series = data && 'snapshot' in data ? data : null;
   const market = data && 'market' in data ? data.market : series?.snapshot;
   const diff = market?.amount != null && series?.previousAmount != null ? market.amount - series.previousAmount : null;
@@ -135,7 +159,9 @@ function ReviewMarketFacts({ date, onCite, onBrief }: { date: string; onCite: Ci
           {onBrief && (
           <Button
             size="small"
+            disabled={pending || themes.pending}
             onClick={() => onBrief({
+              notice: [!market && '当日市场数据暂缺', themes.notice].filter(Boolean).join('。'),
               market,
               fact: fact ? `${fact}。` : '',
               change,
@@ -148,6 +174,12 @@ function ReviewMarketFacts({ date, onCite, onBrief }: { date: string; onCite: Ci
           )}
         </div>
       </div>
+      {themes.notice && (
+        <div className="desk-links" role="status">
+          <span>{themes.notice}</span>
+          {themes.retry}
+        </div>
+      )}
       {market ? (
         <>
           <div className="desk-metrics">
@@ -219,7 +251,7 @@ function ReviewMarketFacts({ date, onCite, onBrief }: { date: string; onCite: Ci
       {expandedMarket && view === '行业' && sectors && <Sectors date={date} onCite={onCite} />}
       {expandedMarket && view === '题材' && limits && (groups ? (
         <div className="desk-themes">
-          {!groups.length && <p>{themes.data?.total === 0 ? '当日无涨停' : '题材归类待补充'}</p>}
+          {!groups.length && !themes.notice && <p>{themes.data?.total === 0 ? '当日无涨停' : '题材归类待补充'}</p>}
           {groups.map((g) => (
             <div key={g.name}>
               <div className="desk-row">
@@ -230,7 +262,7 @@ function ReviewMarketFacts({ date, onCite, onBrief }: { date: string; onCite: Ci
             </div>
           ))}
         </div>
-      ) : themes.fallback)}
+      ) : null)}
       {expandedMarket && !['行业', '题材', '指数'].includes(view) && series && <Trends data={series} view={view} />}
       {expandedMarket && view !== '题材' && !!groups?.length && <Button className="desk-theme-link" type="text" onClick={() => setView('题材')}>{`涨停题材 ${groups.slice(0, 3).map((r) => `${r.name} ${r.count} 家`).join(' ')}  ›`}</Button>}
     </section>

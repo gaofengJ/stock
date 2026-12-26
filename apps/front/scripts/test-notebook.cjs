@@ -1,6 +1,100 @@
 const test=require('node:test'), assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),ts=require('typescript');
 function load(relative, mocks={}) { const file=path.resolve(__dirname,relative), exp={}; new Function('exports','require',ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(exp, key => key in mocks ? mocks[key] : key==='@nestjs/common' ? {BadRequestException:Error} : load(path.relative(__dirname,path.resolve(path.dirname(file),key+'.ts')),mocks)); return exp; }
 const exp=load('../src/app/review/notebook-model.ts');
+const { watchThemes, themeProgress } = load('../src/app/review/review-themes.ts');
+const { recoveryDifferences, restoreSelected } = load('../src/app/review/notebook-recovery.ts');
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('review desk waits for the theme source even when the limit-up list is ready', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const date = '2026-12-22';
+  const board = { date, ready: true, total: 32, classified: 0, sources: [{ state: 'loading' }] };
+  const updates = [];
+  let calls = 0;
+  const cancel = watchThemes(date, async () => (++calls === 1 ? board : {
+    ...board, classified: 31, sources: [{ state: 'ready' }],
+  }), value => updates.push(themeProgress(value)));
+  assert.equal(themeProgress().waiting, true);
+  await tick();
+  assert.equal(updates[0].waiting, true);
+  assert.match(updates[0].notice, /0\/32/);
+  t.mock.timers.tick(1000);
+  await tick();
+  assert.equal(updates[1].waiting, false);
+  assert.match(updates[1].notice, /31\/32/);
+  t.mock.timers.tick(60000);
+  await tick();
+  assert.equal(calls, 2);
+  cancel();
+});
+
+test('switching review dates aborts pending theme reads and ignores late responses', async () => {
+  let finish;
+  let signal;
+  const updates = [];
+  const cancel = watchThemes('2026-12-23', s => {
+    signal = s;
+    return new Promise(resolve => { finish = resolve; });
+  }, value => updates.push(value));
+  cancel();
+  finish({ date: '2026-12-23', ready: true, sources: [{ state: 'ready' }] });
+  await tick();
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(updates, []);
+});
+
+test('unavailable, stale and wrong-date themes offer recovery without hanging the brief', async () => {
+  const states = [];
+  const cancel = watchThemes('2026-12-23', async () => ({ date: '2026-12-22', ready: true }),
+    value => states.push(value));
+  await tick();
+  cancel();
+  assert.equal(states[0].board, undefined);
+  for (const state of [states[0], { board: { ready: false } },
+    { board: { ready: true, sources: [{ state: 'error' }] } },
+    { board: { ready: true, sources: [{ state: 'loading' }] }, stopped: true }]) {
+    const progress = themeProgress(state);
+    assert.equal(progress.waiting, false);
+    assert.equal(progress.retry, true);
+    assert.ok(progress.notice);
+  }
+  assert.ok(themeProgress({ board: { ready: true, sources: [{ state: 'stale' }] } }).waiting);
+  assert.equal(themeProgress({ board: { ready: true, total: 0, sources: [] } }).notice, '');
+});
+
+test('stale draft only restores explicitly selected differences, preserving server updates and images', () => {
+  const server = exp.emptyNotebook();
+  server.private.marketJudgment = 'new market';
+  server.private.themes = 'new themes';
+  server.public.themes = 'new public';
+  server.article = { body: 'current', images: [{ id: 's', data: 'review-asset:current' }] };
+  server.workspace = { draft: { selected: [{ name: 'new' }] }, items: [{ id: 'new' }] };
+  const before = structuredClone(server);
+  const local = exp.emptyNotebook();
+  local.private.themes = 'old but useful';
+  local.article = { body: 'old', images: [{ id: 'l', data: 'IMAGE_BYTES' }] };
+  local.workspace = { draft: { selected: [] }, items: [{ id: 'local' }] };
+  const changes = recoveryDifferences(server, { content: local, preserveArticle: true });
+  assert.equal(restoreSelected(server, changes, []), server);
+  assert.equal(changes.some(c => c.id === 'article'), false);
+  const merged = restoreSelected(server, changes, ['private.themes', 'items']);
+  assert.equal(merged.private.themes, 'old but useful');
+  assert.equal(merged.private.marketJudgment, 'new market');
+  assert.equal(merged.public.themes, 'new public');
+  assert.equal(merged.article, server.article);
+  assert.equal(merged.workspace.draft, server.workspace.draft);
+  assert.deepEqual(merged.workspace.items, local.workspace.items);
+  assert.deepEqual(server, before);
+  const articles = recoveryDifferences(server, { content: local });
+  assert.ok(!JSON.stringify(articles).includes('IMAGE_BYTES'));
+  assert.equal(restoreSelected(server, articles, ['article']).article, local.article);
+});
+
+test('frontend nginx keeps directory redirects relative behind TLS termination', () => {
+  const conf = fs.readFileSync(path.join(__dirname, '../front.nginx.conf'), 'utf8');
+  assert.match(conf, /^\s*absolute_redirect\s+off;/m);
+  assert.doesNotMatch(conf, /^\s*return\s+30[1278]\s+http:\/\//m);
+});
 test('both public outputs exclude every internal field and preserve only explicit public writing',()=>{
  const c=exp.emptyNotebook();for(const key of Object.keys(c.private))c.private[key]='PRIVATE_SENTINEL_'+key;
  c.public.summary='Visible view';c.public.sources='Visible source';
