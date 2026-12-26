@@ -1,0 +1,9 @@
+[Unit]
+Description=Check Sina freshness two minutes after each normal dispatch
+
+[Timer]
+OnCalendar=*-*-* *:02/5:00
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

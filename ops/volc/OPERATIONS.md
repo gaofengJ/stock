@@ -291,6 +291,45 @@ uses the same 6 GiB start threshold; restore/rehearsal and archive-upload limits
 are separate and unchanged. The installed backup scripts are separate from the
 versioned worker entry point and must be deployed together with this policy change.
 
+## 新浪新闻延迟时的本机补采
+
+主投递仍使用 `bloomberg-news.yml`。新浪补采沿用现有的 `sina_relay.py` 和
+`feed_receiver.py`。生产、新闻就绪、投递三个开关都打开时，每小时第 02、07、12 分等
+检查新浪快照的 `generated_at`。不足 8 分钟直接跳过。达到 8 分钟才请求公开滚动列表，
+交付前再检查一次，使用原接收端的校验、文件锁和原子替换，随后由已有 wakeup 任务入库。
+补采不使用 GitHub 凭据，不会更新彭博、译文或掩盖调度故障。切换到批次拉取模式前须停用此计时器。
+
+在生产机从本目录安装或更新，先确认上述两个 Python 模块已经随接收端部署。
+
+```sh
+install -o root -g root -m 0644 news_sina_fallback.py /usr/local/lib/stock-news/
+install -o root -g root -m 0644 stock-news-sina-fallback.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now stock-news-sina-fallback.timer
+journalctl -u stock-news-sina-fallback.service -n 10 -o cat
+```
+
+停用时执行 `systemctl disable --now stock-news-sina-fallback.timer`。原调度及入库任务独立运行。
+
+## Windows 新闻补采
+
+在已有 `stock-production-admin` SSH 配置、可访问两个公开源的电脑上，用当前登录账号运行
+`./Install-DesktopNewsFallback.ps1 -Pythonw <pythonw.exe 的完整路径>`。使用 Python 3.12，
+无需第三方依赖。安装脚本复制固定版本的两个采集器和补采脚本到
+`%LOCALAPPDATA%\StockNewsFallback`，不复制密钥。升级时先核对源文件和安装路径，
+停止任务后仅替换对应脚本，再运行任务验收。
+
+任务 `StockNewsFallback` 在登录时和每 3 分钟检查一次，没有截止日期，仅在当前用户登录期间运行。
+它按服务器时间分别检查两路快照。超过 10 分钟或尚无快照才补采，状态不明时不写入。
+只走原接收端和投递开关。正常投递恢复就自动跳过。使用本机现有网络设置，
+任务运行期间如需补全 HTTPS 代理，只读取系统已启用且无凭据的本机回环代理。
+彭博补采仅含原文。切换到批次拉取模式前须停用此任务。
+
+用 `Get-ScheduledTaskInfo -TaskName StockNewsFallback` 查看退出码和下次运行时间。
+`%LOCALAPPDATA%\StockNewsFallback\status.json` 只记录最近一次检查、成功交付时间、条数及错误类别，
+时间为 UTC。退出码 0 表示两路均已确认新鲜、已完成交付或采集期间主调度已恢复。
+在网站来源页另行核对入库时间。停用时执行 `Disable-ScheduledTask -TaskName StockNewsFallback`。
+
 ## 新闻批次归档、消费与回退
 
 生产采集工作流 `bloomberg-news.yml` 分别保留新浪、彭博原文和彭博译文七天。只有
