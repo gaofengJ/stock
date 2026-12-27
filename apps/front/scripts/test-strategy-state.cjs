@@ -72,3 +72,28 @@ test('同策略同版本可套用交易设置，保留当前选股范围和日�
  assert.equal(savedSettings(options,'volumeBreakout',false,defaults),undefined);
  assert.equal(savedSettings({...options,capital:null},'fiveMaUp',false,defaults),undefined);
 });
+
+const {rollingStats,validationParams}=load('backtest-validation');
+test('后续验证从最后一个交易日之后开始，移除快捷天数并保留原参数',()=>{
+ const options={days:60,date:'2026-02-01',sector:'881123.TI',slippage:0.1,variant:'optimized',strategyType:'fiveMaUp',holding:3};
+ const base={options,daily:[{date:'2026-01-30'}]};
+ const costs={commission:0.05,slippage:0.2};
+ const next=validationParams(base,'forward','2026-02-28',costs);
+ assert.deepEqual(next,{date:'2026-02-28',startDate:'2026-01-31',sector:options.sector,slippage:0.1,variant:'optimized',strategyType:'fiveMaUp',holding:3});
+ assert.deepEqual(validationParams(base,'cost','2026-02-28',costs),{...options,...costs});
+ assert.equal(options.days,60);
+ assert.equal(options.slippage,0.1);
+});
+test('滚动区间按实际相邻收盘计算，基准缺失时不展示跑赢比例',()=>{
+ const daily=[100,110,90,121].map((assets,i)=>({assets,date:String(i)}));
+ const stats=rollingStats({daily,benchmark:[100,100,85,120]},2);
+ assert.equal(stats.count,2);
+ assert.equal(stats.positive,50);
+ assert.equal(stats.outperform,50);
+ assert.equal(stats.worst.from,'0');
+ assert.equal(stats.worst.to,'2');
+ assert.ok(Math.abs(stats.worst.gain+10)<1e-8);
+ assert.equal(rollingStats({daily,benchmark:null},2).outperform,null);
+ assert.equal(rollingStats({daily,benchmark:[100,100]},2).outperform,null);
+ assert.equal(rollingStats({daily},4),undefined);
+});

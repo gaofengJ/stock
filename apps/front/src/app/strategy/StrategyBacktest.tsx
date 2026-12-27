@@ -1,14 +1,14 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   Alert, Button, Collapse, DatePicker, InputNumber, Progress, Segmented, Select, Space,
 } from 'antd';
 import dayjs from 'dayjs';
-import request from '@/api/request';
-import { errorMessage } from '@/api/errors';
 import SelectField from '@/components/SelectField';
 import SectorFilter from '@/components/SectorFilter';
+import BacktestValidation from './BacktestValidation';
+import useBacktest from './useBacktest';
 import BacktestReport, { BacktestResult, ChartStock, ExperimentComparison } from './BacktestReport';
 import { parameterText, savedSettings } from './backtest-analysis';
 import type { OptimizedProfile } from './optimized';
@@ -47,14 +47,6 @@ interface Props {
   onSector: (value?: string) => void;
   onStock: (row: ChartStock, rows: ChartStock[]) => void;
 }
-interface Job {
-  id: string;
-  message: string;
-  status: 'queued' | 'running' | 'done' | 'failed';
-  percent: number;
-  result?: BacktestResult;
-}
-
 export default function StrategyBacktest({
   strategy, profile, filters, date, initialRange, sector, onSector, onStock,
 }: Props) {
@@ -66,8 +58,6 @@ export default function StrategyBacktest({
   const [overrides, setOverrides] = useState<Record<string, Settings>>({});
   const settings = overrides[settingsKey] ?? preset;
   const setSettings = (value: Settings) => setOverrides((all) => ({ ...all, [settingsKey]: value }));
-  const [job, setJob] = useState<Job>();
-  const [error, setError] = useState('');
   const [saved, setSaved] = useState<BacktestResult>();
   const reusable = saved && savedSettings(saved.options, strategy, !!profile, preset);
   const [fileError, setFileError] = useState('');
@@ -85,9 +75,6 @@ export default function StrategyBacktest({
       setFileError('无法读取回测文件，请选择“保存完整回测”生成的 JSON 文件。');
     }
   };
-  const [busy, setBusy] = useState(false);
-  const runId = useRef(0);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const params = JSON.stringify({
     strategyType: strategy,
     ...filters,
@@ -97,36 +84,9 @@ export default function StrategyBacktest({
     sector,
     ...settings,
   });
-  useEffect(() => {
-    setJob(undefined); setError(''); setBusy(false);
-    return () => { runId.current += 1; clearTimeout(timer.current); };
-  }, [params]);
-
-  const run = () => {
-    const id = runId.current + 1;
-    runId.current = id;
-    clearTimeout(timer.current);
-    setBusy(true); setJob(undefined); setError('');
-    const poll = async (task?: string) => {
-      try {
-        const { data } = await request.get<Job>(task ? `/strategy/backtest/${task}` : '/strategy/backtest', {
-          params: task ? undefined : JSON.parse(params), timeout: 20000,
-        });
-        if (runId.current !== id) return;
-        setJob(data);
-        if (data.status === 'queued' || data.status === 'running') {
-          timer.current = setTimeout(() => poll(data.id), task ? 1500 : 500);
-          return;
-        }
-        if (data.status === 'failed') setError(data.message);
-        setBusy(false);
-      } catch (e) {
-        if (runId.current !== id) return;
-        setBusy(false); setError(errorMessage(e, '回测请求失败，请稍后重试'));
-      }
-    };
-    poll();
-  };
+  const {
+    job, busy, error, run,
+  } = useBacktest(params);
 
   const patch = (fields: Partial<Settings>) => setSettings({ ...settings, ...fields });
   const numeric = (key: NumericKey, label: string, min: number, max: number, precision = 0, step = 1) => (
@@ -275,7 +235,13 @@ export default function StrategyBacktest({
         </details>
       </section>
       )}
-      {job?.result && <BacktestReport result={job.result} onStock={onStock} />}
+      {job?.result && (
+        <BacktestReport
+          result={job.result}
+          onStock={onStock}
+          validation={<BacktestValidation key={job.id} base={job.result} onStock={onStock} />}
+        />
+      )}
       <p className="bt-note">
         {profile ? '使用优化版选股、择时和排序规则。' : '使用当前策略的选股参数。'}
         每次回测从空仓开始，可选 2 至 500 个交易日。按上一交易日总资产等权分配，参考信号日收盘价按百股取整。停牌或涨停时跳过买入，期末持仓按收盘价估值。分红按税前金额计入。日线模拟无法还原排队和部分成交。

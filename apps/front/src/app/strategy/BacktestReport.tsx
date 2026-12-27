@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { ReactNode, useCallback, useState } from 'react';
 import {
   Alert, Button, Segmented, Table, Tabs,
 } from 'antd';
@@ -10,6 +10,7 @@ import { changeClass, numberText } from '@/utils/format';
 import {
   chartSequence, parameterChanges, parameterText, tradingStats,
 } from './backtest-analysis';
+import { rollingStats } from './backtest-validation';
 import { readStrategyOptions } from './strategy-state';
 import type { TrendOptions } from './strategy-options';
 
@@ -116,11 +117,16 @@ const parameterLabels: Record<string, string> = {
   aboveMa5: '站上五日线',
 };
 
-export function ExperimentComparison({ saved, current }: { saved: BacktestResult; current: BacktestResult }) {
+export function ExperimentComparison({
+  saved, current, validation,
+}: { saved: BacktestResult; current: BacktestResult; validation?: 'cost' | 'forward' }) {
+  const forward = validation === 'forward';
+  const headings = validation ? ['原回测', forward ? '后续区间' : '成本调整后'] : ['存档', '当前'];
   const changed = parameterChanges(saved.options, current.options);
   const mismatch = [
-    saved.daily.length !== current.daily.length || saved.daily.some((day, i) => day.date !== current.daily[i].date) ? '交易日' : '',
-    saved.dataVersion !== current.dataVersion ? '行情批次' : '',
+    !forward && (saved.daily.length !== current.daily.length || saved.daily.some((day, i) => day.date !== current.daily[i].date)) ? '交易日' : '',
+    !forward && saved.dataVersion !== current.dataVersion ? '行情批次' : '',
+    saved.engine !== current.engine ? '引擎' : '',
     saved.rulesVersion !== current.rulesVersion ? '规则版本' : '',
   ].filter(Boolean);
   const fields = [
@@ -131,16 +137,24 @@ export function ExperimentComparison({ saved, current }: { saved: BacktestResult
     <div className="bt-compare">
       {!!mismatch.length && <Alert type="warning" showIcon message={`${mismatch.join('、')}不同，结果仅供分列查看。`} />}
       <table>
-        <caption>回测对比</caption>
+        <caption>{forward ? '分段验证，各自从空仓开始' : '回测对比'}</caption>
         <thead>
           <tr>
             <th>指标</th>
-            <th>存档</th>
-            <th>当前</th>
-            {!mismatch.length && <th>当前减存档</th>}
+            <th>{headings[0]}</th>
+            <th>{headings[1]}</th>
+            {!forward && !mismatch.length && <th>{validation ? '调整后减原值' : '当前减存档'}</th>}
           </tr>
         </thead>
         <tbody>
+          {forward && (
+            <tr>
+              <th scope="row">交易日</th>
+              {[saved, current].map(({ daily }) => (
+                <td key={daily[0].date}>{`${daily[0].date} 至 ${daily[daily.length - 1].date}（${daily.length} 日）`}</td>
+              ))}
+            </tr>
+          )}
           {fields.map(([key, label, unit]) => {
             const a = saved.summary[key]; const b = current.summary[key];
             const digits = key === 'closed' ? 0 : 2;
@@ -150,7 +164,7 @@ export function ExperimentComparison({ saved, current }: { saved: BacktestResult
                 <th scope="row">{label}</th>
                 <td>{show(a)}</td>
                 <td>{show(b)}</td>
-                {!mismatch.length && <td>{a == null || b == null ? '—' : `${numberText(b - a, digits, true)} ${unit}`}</td>}
+                {!forward && !mismatch.length && <td>{a == null || b == null ? '—' : `${numberText(b - a, digits, true)} ${unit}`}</td>}
               </tr>
             );
           })}
@@ -163,8 +177,8 @@ export function ExperimentComparison({ saved, current }: { saved: BacktestResult
             <thead>
               <tr>
                 <th>参数</th>
-                <th>存档</th>
-                <th>当前</th>
+                <th>{headings[0]}</th>
+                <th>{headings[1]}</th>
               </tr>
             </thead>
             <tbody>
@@ -180,6 +194,39 @@ export function ExperimentComparison({ saved, current }: { saved: BacktestResult
         </details>
       ) : <span>参数一致</span>}
     </div>
+  );
+}
+
+function RollingReview({ result }: { result: BacktestResult }) {
+  return (
+    <details className="bt-parameters">
+      <summary>滚动收益和最差区间</summary>
+      <div className="bt-rolling">
+        <table>
+          <thead>
+            <tr>
+              {['交易日数', '窗口数', '盈利占比', '跑赢上证综指', '最差收益', '最差区间'].map((label) => <th key={label}>{label}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {[5, 20, 60].map((size) => {
+              const stats = rollingStats(result, size);
+              return stats && (
+                <tr key={size}>
+                  <th scope="row">{size}</th>
+                  <td>{stats.count}</td>
+                  <td>{percent(stats.positive)}</td>
+                  <td>{percent(stats.outperform)}</td>
+                  <td className={changeClass(stats.worst.gain)}>{percent(stats.worst.gain)}</td>
+                  <td>{`${stats.worst.from} 至 ${stats.worst.to}`}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="bt-note">按收盘资产每次向后移动一个交易日。相邻窗口有重叠，保留原持仓。仅显示有完整起止收盘数据的周期。</p>
+    </details>
   );
 }
 
@@ -242,7 +289,8 @@ function SignalDetails({ result }: { result: BacktestResult }) {
   );
 }
 
-export default function BacktestReport({ result, onStock }: {
+export default function BacktestReport({ result, onStock, validation }: {
+  validation?: ReactNode;
   result: BacktestResult;
   onStock: (row: ChartStock, rows: ChartStock[]) => void;
 }) {
@@ -319,6 +367,7 @@ export default function BacktestReport({ result, onStock }: {
           </div>
         ))}
       </div>
+      {validation}
       <details className="bt-parameters">
         <summary>指标口径、实验参数和行情批次</summary>
         <p>超额收益为策略与同期上证综指的收益率之差。平均仓位按各交易日收盘持仓市值占总资产的比重计算，含空仓日。盈利因子为平仓总盈利除以总亏损绝对值，无亏损时不计算。连续亏损按平仓顺序统计。</p>
@@ -333,6 +382,7 @@ export default function BacktestReport({ result, onStock }: {
         </div>
         <p style={{ overflowWrap: 'anywhere' }}>{`规则版本 ${result.rulesVersion}，行情批次 ${result.dataVersion}，生成时间 ${new Date(result.generatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（北京时间）`}</p>
       </details>
+      {daily.length > 5 && <RollingReview result={result} />}
       {result.signals && <SignalDetails result={result} />}
       <div className="bt-chart">
         <Segmented aria-label="图表指标" value={mode} onChange={setMode} options={[{ value: 'return', label: '累计收益' }, { value: 'drawdown', label: '回撤' }]} />
