@@ -3,11 +3,15 @@ import { isValidLimit } from '@/modules/source/limit/limit-quality';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Between, DataSource, EntityManager, LessThanOrEqual } from 'typeorm';
 import * as dayjs from 'dayjs';
-import { TushareService } from '@/shared/tushare/tushare.service';
+import {
+  TusharePaginationError,
+  TushareService,
+} from '@/shared/tushare/tushare.service';
 import { SyncWriteService } from '@/modules/daily-task/sync-write.service';
 import { readSnapshot } from '@/modules/daily-task/sync-source.service';
 import {
   normalizeDate,
+  latestSyncDate,
   automaticSyncRetryBlocked,
   permanentSyncError,
   shanghaiDate,
@@ -187,46 +191,97 @@ export class SectorService {
     });
   }
 
-  // 目录家数会滞后于调样。仅在所有成分都有行情，且最近三个已发布交易日
-  // 均可用个股成交量复核概念指数时，才允许采用低于目录覆盖线的名单。
+  // ths_member 现在会返回多日快照。不指定日期会混入历史和下一交易日成分。
+  private async memberRows(sector: SectorEntity, date: string) {
+    const tradeDate = date.replace(/-/g, '');
+    const response = await this.source.queryData(
+      'ths_member',
+      { ts_code: sector.tsCode, trade_date: tradeDate },
+      'trade_date,ts_code,con_code,con_name',
+      5000,
+      15000,
+    );
+    const rows = readSnapshot(
+      response,
+      ['trade_date', 'ts_code', 'con_code', 'con_name'],
+      true,
+    );
+    if (
+      rows.some((r) => r.tradeDate !== tradeDate || r.tsCode !== sector.tsCode)
+    )
+      throw new MemberCoverageError('同花顺成分日期或板块不匹配');
+    if (
+      rows.some((r) => !/^\d{6}\.(SH|SZ|BJ|NQ)$/.test(r.conCode)) ||
+      new Set(rows.map((r) => r.conCode)).size !== rows.length
+    )
+      throw new MemberCoverageError('同花顺成分代码异常或重复');
+    return rows;
+  }
+
+  private normalizeMembers(
+    rows: Record<string, any>[],
+    mapping: Map<string, string>,
+  ) {
+    const map = new Map<string, { code: string; name: string }>();
+    for (const r of rows) {
+      // 同花顺少量 A 股概念含新三板成分；平台只统计沪深北 A 股。
+      if (!r.conCode.endsWith('.NQ')) {
+        const code = mapping.get(r.conCode) || r.conCode;
+        map.set(code, { code, name: r.conName });
+      }
+    }
+    return map;
+  }
+
+  // 目录家数会滞后于调样。最近三个已发布交易日都要用各自当日的名单核对，
+  // 上一日调出的股票不能用今天的成分替代。
   private async confirmVolumes(
     manager: EntityManager,
     sector: SectorEntity,
     asOf: string,
     codes: string[],
+    mapping: Map<string, string>,
   ) {
     if (sector.type !== 'N' || codes.length < 20) return false;
-    const days: { n: string; total: string; volume: string }[] =
-      await manager.query(
-        `SELECT COUNT(*) n, SUM(d.vol) total, b.data->>'$.vol' volume
-         FROM (SELECT trade_date FROM t_sync_run
-               WHERE task='market' AND status='success'
-                 AND trade_date BETWEEN DATE_SUB(?, INTERVAL 7 DAY) AND ?
-               ORDER BY trade_date DESC LIMIT 3) r
-         JOIN t_sync_run s ON s.trade_date=r.trade_date AND s.task='ths-daily' AND s.status='success'
-         JOIN t_source_ths_daily b ON b.trade_date=r.trade_date AND b.ts_code=?
-         JOIN t_source_daily d ON d.trade_date=r.trade_date AND d.ts_code IN (?)
-         LEFT JOIN t_sync_day_policy p ON p.trade_date=r.trade_date
-         WHERE p.trade_date IS NULL
-         GROUP BY r.trade_date, b.data->>'$.vol'`,
-        [asOf, asOf, sector.tsCode, codes],
-      );
-    return (
-      days.length === 3 &&
-      days.every(({ n, total, volume }) => {
-        const target = Number(volume);
-        const delta = Number(total) - target;
-        // 允许每只股票和指数各半手的舍入差。调样后的名单可多出至多 2% 成交量。
-        return (
-          Number(n) === codes.length &&
-          Number.isFinite(target) &&
-          target > 0 &&
-          Number(total) > 0 &&
-          delta >= -(codes.length + 1) / 2 &&
-          delta <= target * 0.02
-        );
-      })
+    const days: { date: string; volume: string }[] = await manager.query(
+      `SELECT DATE_FORMAT(r.trade_date,'%Y-%m-%d') date, b.data->>'$.vol' volume
+       FROM (SELECT trade_date FROM t_sync_run
+             WHERE task='market' AND status='success'
+               AND trade_date BETWEEN DATE_SUB(?, INTERVAL 7 DAY) AND ?
+             ORDER BY trade_date DESC LIMIT 3) r
+       JOIN t_sync_run s ON s.trade_date=r.trade_date AND s.task='ths-daily' AND s.status='success'
+       JOIN t_source_ths_daily b ON b.trade_date=r.trade_date AND b.ts_code=?
+       LEFT JOIN t_sync_day_policy p ON p.trade_date=r.trade_date
+       WHERE p.trade_date IS NULL ORDER BY r.trade_date DESC`,
+      [asOf, asOf, sector.tsCode],
     );
+    if (days.length !== 3 || days[0].date !== asOf) return false;
+    for (const { date, volume } of days) {
+      const target = Number(volume);
+      if (!Number.isFinite(target) || target <= 0) return false;
+      let dailyCodes = codes;
+      if (date !== asOf) {
+        const rows = await this.memberRows(sector, date);
+        const members = this.normalizeMembers(rows, mapping);
+        if (members.size < 20 || members.size !== rows.length) return false;
+        dailyCodes = [...members.keys()];
+      }
+      const [{ n, total }] = await manager.query(
+        'SELECT COUNT(*) n, SUM(vol) total FROM t_source_daily WHERE trade_date=? AND ts_code IN (?)',
+        [date, dailyCodes],
+      );
+      const delta = Number(total) - target;
+      // 允许每只股票和指数各半手的舍入差，保留原有 2% 超额上限。
+      if (
+        Number(n) !== dailyCodes.length ||
+        !Number.isFinite(delta) ||
+        Number(total) <= 0 ||
+        delta < -(dailyCodes.length + 1) / 2 ||
+        delta > target * 0.02
+      )
+        return false;
+    }
+    return true;
   }
 
   private async members(
@@ -234,17 +289,7 @@ export class SectorService {
     sector: SectorEntity,
     asOf: string,
   ) {
-    const rows = readSnapshot(
-      await this.source.queryData(
-        'ths_member',
-        { ts_code: sector.tsCode },
-        'ts_code,con_code,con_name,is_new',
-        5000,
-        15000,
-      ),
-      ['ts_code', 'con_code', 'con_name'],
-      true,
-    );
+    const rows = await this.memberRows(sector, asOf);
     if (!rows.length) {
       if (await this.endedReportConcept(manager, sector, asOf)) return false;
       throw new MemberCoverageError('成分为空，保留已有快照');
@@ -252,24 +297,18 @@ export class SectorService {
     const mapping = new Map(
       (await manager.find(BseMappingEntity)).map((r) => [r.oldCode, r.newCode]),
     );
-    const map = new Map<string, { code: string; name: string }>();
-    const active = rows.filter((r) => r.isNew !== 'N');
-    active.forEach((r) => {
-      if (
-        r.tsCode !== sector.tsCode ||
-        !/^\d{6}\.(SH|SZ|BJ|NQ)$/.test(r.conCode)
-      )
-        throw new Error('同花顺成分代码异常');
-      // 同花顺少量 A 股概念含新三板成分；平台只统计沪深北 A 股。
-      if (r.conCode.endsWith('.NQ')) return;
-      const code = mapping.get(r.conCode) || r.conCode;
-      map.set(code, { code, name: r.conName });
-    });
+    const map = this.normalizeMembers(rows, mapping);
     if (
       !map.size ||
-      (new Set(active.map((r) => r.conCode)).size < sector.count * 0.8 &&
-        (active.length !== map.size ||
-          !(await this.confirmVolumes(manager, sector, asOf, [...map.keys()]))))
+      (rows.length < sector.count * 0.8 &&
+        (rows.length !== map.size ||
+          !(await this.confirmVolumes(
+            manager,
+            sector,
+            asOf,
+            [...map.keys()],
+            mapping,
+          ))))
     )
       throw new MemberCoverageError('成分覆盖不足，保留已有快照');
     await manager.upsert(
@@ -335,8 +374,19 @@ export class SectorService {
     normalizeDate(end);
     return this.writes.withLock(
       async (manager) => {
-        const asOf = shanghaiDate();
-        const sectors = await this.catalog(manager, asOf);
+        const cutoff = latestSyncDate();
+        const session = await manager.findOne(TradeCalEntity, {
+          where: {
+            isOpen: 1,
+            calDate: LessThanOrEqual(end < cutoff ? end : cutoff),
+          },
+          order: { calDate: 'DESC' },
+        });
+        if (!session) throw new Error('未找到可同步板块成分的交易日');
+        const asOf = session.calDate;
+        if (await this.writes.excluded(manager, asOf))
+          throw new Error('板块成分日期受主动删除保护');
+        const sectors = await this.catalog(manager, shanghaiDate());
         const pending: { date: string }[] = await manager.query(
           `SELECT DATE_FORMAT(r.trade_date,'%Y-%m-%d') date FROM t_sync_run r LEFT JOIN t_sync_run s ON s.task='ths-daily' AND s.trade_date=r.trade_date AND s.status='success' LEFT JOIN t_sync_day_policy p ON p.trade_date=r.trade_date WHERE r.task='market' AND r.status='success' AND r.trade_date BETWEEN ? AND ? AND s.id IS NULL AND p.trade_date IS NULL ORDER BY r.trade_date DESC`,
           [start, end],
@@ -363,7 +413,7 @@ export class SectorService {
             (a, b) =>
               a.type.localeCompare(b.type) || a.tsCode.localeCompare(b.tsCode),
           );
-        // 先处理尚未尝试的板块。最后单独重试覆盖不足的名单，仍受原重试上限约束。
+        // 先处理尚未尝试的板块，再重试覆盖或分页异常的名单。配额等全局错误仍立即上报。
         const fresh = missing.filter(
           (s) => !this.deferredMembers.has(s.tsCode),
         );
@@ -372,7 +422,7 @@ export class SectorService {
         );
         const completed: string[] = [];
         const failures: string[] = [];
-        // 最新日先发布。成分按真实采集日留快照，不伪造两年前的成分。
+        // 最新日先发布。成分按源端交易日保存，休市日不生成重复快照。
         const fetchDay = async (date: string) => {
           try {
             await this.daily(manager, date, sectors);
@@ -393,7 +443,11 @@ export class SectorService {
               else this.archivedMembers.add(sector.tsCode);
               this.deferredMembers.delete(sector.tsCode);
             } catch (e) {
-              if (e instanceof MemberCoverageError && fresh.length > 12) {
+              if (
+                (e instanceof MemberCoverageError ||
+                  e instanceof TusharePaginationError) &&
+                fresh.length > 12
+              ) {
                 this.deferredMembers.add(sector.tsCode);
               } else {
                 failures.push(`${sector.name}: ${e.message}`);
