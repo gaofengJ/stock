@@ -8,7 +8,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .panel import lines
+from .panel import lines, CORRECTIONS
 
 
 def get(api, params, fields):
@@ -74,14 +74,26 @@ def supplement(folder, begin):
             dict(ts_code=code, start_date=days[0], end_date=days[-1]),
             "trade_date,ts_code,open,close,high,low,pct_chg,pre_close",
         )
+    for date in CORRECTIONS:
+        d = date.replace("-", "")
+        if d in days:
+            save(
+                "daily",
+                d,
+                dict(trade_date=d),
+                "ts_code,trade_date,open,close,high,low,pre_close,vol,amount,pct_chg",
+            )
     for d in reversed(days):
         save(
             "dividend",
             d,
             dict(ex_date=d),
-            "ts_code,div_proc,record_date,ex_date,pay_date,cash_div_tax,stk_div,div_listdate",
+            "ts_code,div_proc,record_date,ex_date,pay_date,cash_div_tax,stk_div,div_listdate,end_date,imp_ann_date",
         )
         save("bak_basic", d, dict(trade_date=d), "ts_code,name,trade_date")
+        catalog = folder / f"bak_basic-{d}.gz"
+        if not json.loads(gzip.decompress(catalog.read_bytes())):
+            save("stock_st", d, dict(trade_date=d), "ts_code,trade_date,name")
         if d not in available:
             save(
                 "stk_factor_pro",

@@ -29,6 +29,8 @@ def digest(path):
 def stock_index(meta):
     base = dict(meta["identity"])["identity"]
     alias = dict(meta["aliases"])
+    # Exchange notice 2025-028. Both symbols are present in the vendor adjustment feed.
+    alias["300114.SZ"] = "302132.SZ"
     listed = {}
     for item in base["stocks"]:
         old = item["tsCode"]
@@ -62,6 +64,11 @@ def names(meta, dates, codes, listed, aliases):
             col = pos.get(aliases.get(row["tsCode"], row["tsCode"]))
             if col is not None and state[i, col] == -1:
                 state[i, col] = status(row["name"])
+    # BSE listing notice 2022-144. The name record starts after the listing.
+    if "920971.BJ" in pos:
+        col = pos["920971.BJ"]
+        mask = (time >= "2022-09-27") & (time <= "2023-05-17")
+        state[mask & (state[:, col] == -1), col] = 1
     return state
 
 
@@ -146,6 +153,13 @@ def build(folder, year):
                 k = cols.get(item["ts_code"])
                 if k is not None and missing[k]:
                     state[j, k] = status(item["name"])
+        st = folder / ("stock_st-" + key.replace("-", "") + ".gz")
+        if missing.any() and st.exists():
+            fingerprint.update(digest(st).encode())
+            for entry in records(st):
+                k = cols.get(entry["ts_code"])
+                if k is not None and entry["trade_date"] == key.replace("-", ""):
+                    state[j, k] = 2
         for k in np.flatnonzero(arr[5] > 0):
             if listed[codes[k]][0] == key:
                 state[j, k] = 2
@@ -192,8 +206,62 @@ def load_factors(rows, a, cols, codes, detail):
     detail["prior_basis"] = old
 
 
+CORRECTIONS = {"2020-09-18", "2020-10-23", "2021-11-16", "2021-11-22", "2022-10-31"}
+
+
+def research_prices(p):
+    # Keep the original annual partitions intact for exact comparisons with the site.
+    for d in sorted(CORRECTIONS.intersection(p.days)):
+        i = p.days.index(d)
+        f = p.folder / ("daily-" + d.replace("-", "") + ".gz")
+        p.source = hashlib.sha256((p.source + digest(f)).encode()).hexdigest()
+        for row in records(f):
+            j = p.cols.get(p.aliases.get(row["ts_code"], row["ts_code"]))
+            if j is None or not (p.vol[i, j] > 0):
+                continue
+            if (row["open"], row["high"], row["low"], row["pre_close"]) != (
+                p.open[i, j],
+                p.high[i, j],
+                p.low[i, j],
+                p.prev[i, j],
+            ):
+                raise ValueError(f"unverified daily data {d} {p.codes[j]}")
+            if p.close[i, j] != row["close"] or p.vol[i, j] != row["vol"]:
+                p.revisions.append(
+                    (d, p.codes[j], "daily", p.close[i, j], row["close"])
+                )
+                p.close[i, j] = row["close"]
+                p.change[i, j] = round(row["pct_chg"], 2)
+                p.vol[i, j] = row["vol"]
+                p.amount[i, j] = row["amount"]
+    # Rebase each traded row to its previous traded mark, using only today's
+    # published ex-rights reference price. Vendor rebases must not become returns.
+    last = np.full(len(p.codes), np.nan)
+    vendor = last.copy()
+    for i, d in enumerate(p.days):
+        traded = (p.vol[i] > 0) & (p.close[i] > 0) & (p.prev[i] > 0) & (p.ac[i] > 0)
+        linked = traded & np.isfinite(last)
+        adjusted = last[linked] / p.prev[i, linked]
+        for j in np.flatnonzero(
+            linked & (np.abs(p.ac[i] / vendor - p.close[i] / p.prev[i]) > 0.001)
+        ):
+            p.revisions.append(
+                (
+                    d,
+                    p.codes[j],
+                    "basis",
+                    p.ac[i, j] / vendor[j],
+                    p.close[i, j] / p.prev[i, j],
+                )
+            )
+        vendor[traded] = p.ac[i, traded]
+        for v, w in ((p.ao, p.open), (p.ah, p.high), (p.al, p.low), (p.ac, p.close)):
+            v[i, linked] = w[i, linked] * adjusted
+        last[traded] = p.ac[i, traded]
+
+
 class Panel:
-    def __init__(self, folder, size, warmup=140):
+    def __init__(self, folder, size, warmup=140, corrected=False):
         self.folder = folder = Path(folder)
         meta = self.meta = dict(lines(folder / "metadata.gz"))
         self.codes, self.listed, self.aliases = stock_index(meta)
@@ -216,6 +284,9 @@ class Panel:
             setattr(
                 self, k, np.concatenate([part[j] for part in slices])[-len(self.days) :]
             )
+        self.revisions = []
+        if corrected:
+            research_prices(self)
         self.benchmarks = {}
         for code in sorted({i for _, i, _ in meta["index"]}):
             prices = {}

@@ -49,10 +49,17 @@ class Book:
         self.skips.append(dict(date=self.date, code=c, side=side, reason=reason))
 
     def enter(self, cash, submit, price_index):
+        available = self.limit - len(self.active)
         for c in self.picks:
+            if available <= 0:
+                break
             r = self.rows.get(c)
             prev = self.data["prices"][self.days[self.i - 1]][c][1]
             lots = self.last // (100 * self.limit * prev)
+            if self.options.get("participation"):
+                prior = self.data["prices"][self.days[self.i - 1]][c]
+                # amount is in thousands of yuan, scaled by 1000 in the adapter
+                lots = min(lots, int(prior[6] * self.options["participation"] // prev))
             if not valid(r):
                 self.skip(c, "B", "无成交行情")
                 continue
@@ -83,8 +90,12 @@ class Book:
                 continue
             self.order(c, 100 * lots, "选股信号", submit)
             cash -= payable(lots)
+            available -= 1
 
     def order(self, c, q, reason, submit):
+        if q < 0 and self.active[c].get("lockedUntil", "") > self.date.replace("-", ""):
+            self.skip(c, "S", "送转股尚未上市，顺延")
+            return
         self.pending[c] = (q, reason)
         submit(c, q)
 
@@ -108,7 +119,12 @@ class Book:
             if action:
                 amount = round(action[0] * 100 * lot["qty"])
                 lot["cost"] -= amount
-                lot["qty"] += round(lot["qty"] * action[1])
+                ratio = Decimal(round(10000 * (1 + action[1]))) / 10000
+                lot["qty"] = int(
+                    (lot["qty"] * ratio).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+                )
+                if self.data.get("lockUntil", {}).get(date, {}).get(c):
+                    lot["lockedUntil"] = self.data["lockUntil"][date][c]
                 self.payments.append(
                     dict(
                         date=date,
@@ -122,9 +138,9 @@ class Book:
                 # A second replay supplies verified ex-date terms. Never invent a dividend from the price gap.
                 self.missing.add((date, c))
             assert positions[c] == lot["qty"]
-        self.picks = [c for c in self.data["top"][self.i - 1] if c not in positions][
-            : max(0, self.limit - len(positions))
-        ]
+        self.picks = [c for c in self.data["top"][self.i - 1] if c not in positions]
+        if not self.options.get("refill"):
+            self.picks = self.picks[: max(0, self.limit - len(positions))]
         if self.options["entry"] == "open":
             self.enter(cash, submit, 0)
         for c in sorted(positions):

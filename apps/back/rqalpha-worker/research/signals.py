@@ -225,6 +225,7 @@ class Signals:
             )
             ratio[i, same] = ratio[i - 1, same]
         close, high, low = p.close * ratio, p.high * ratio, p.low * ratio
+        self.optimized_prices = (close, high, low)
         self.width, self.sentiment, self.market_up = market(p, close)
         br, price = breakouts(p, close, high)
         pull = pullbacks(p, close, low, br, price)
@@ -242,6 +243,8 @@ class Signals:
             self.masks[rule.id] = self.raw[rule.id] & gate[:, None]
         self.ratio = p.vol / lag(roll(p.vol, 5))
         vol = roll((high - low) / lag(close), 10) * 10000
+        self.vol_missing = ~np.isfinite(vol)
+        self.vol_clipped = (vol < 200) | (vol > 600)
         self.volatility = np.clip(
             np.rint(np.nan_to_num(vol, nan=400)), 200, 600
         ).astype(np.int16)

@@ -22,17 +22,30 @@ def write(path, value):
     tmp.replace(path)
 
 
-def run(folder, output, n, warmup):
+def run(folder, output, n, warmup, corrected=False):
     started = monotonic()
-    p = Panel(folder, n, warmup)
+    p = Panel(folder, n, warmup, corrected)
     output.mkdir(parents=True, exist_ok=True)
     s = Signals(p)
-    files = sorted(Path(__file__).parent.glob("*.py")) + sorted(
-        Path(__file__).parent.parent.glob("*.py")
-    )
+    files = [
+        Path(__file__).parent / k
+        for k in (
+            "__main__.py",
+            "replay.py",
+            "panel.py",
+            "signals.py",
+            "../engine.py",
+            "../portfolio.py",
+        )
+    ]
     inputs = [
         folder / ("dividend-" + d.replace("-", "") + ".gz") for d in p.days[-n + 1 :]
     ]
+    inputs += sorted(
+        f
+        for f in folder.glob("dividend-detail*.gz")
+        if f.name[15:23] >= p.days[-n].replace("-", "")
+    )
     inputs += sorted(folder.glob("index_daily-*.gz"))
     source = hashlib.sha256(
         (p.source + "".join(digest(f) for f in inputs)).encode()
@@ -41,6 +54,7 @@ def run(folder, output, n, warmup):
     job = dict(
         start=p.days[-n],
         end=p.days[-1],
+        corrected=corrected,
         warmup=warmup,
         data=source,
         rules=rules,
@@ -52,6 +66,7 @@ def run(folder, output, n, warmup):
     ):
         raise ValueError("changed inputs or rules: choose a new output directory")
     write(report, job)
+    write(output / "revisions.json", p.revisions)
     write(output / "coverage.json", {d: p.audits[d] for d in p.days})
     write(output / "differences.json", s.compare())
     write(
@@ -102,9 +117,10 @@ if __name__ == "__main__":
     parser.add_argument(
         "--build", type=int, nargs="+", help="prepare frozen annual partitions"
     )
+    parser.add_argument("--corrected", action="store_true")
     args = parser.parse_args()
     if args.days < 2 or args.warmup < 121:
         parser.error("at least two sessions and 121 prior sessions required")
     for year in args.build or []:
         build(args.input, year)
-    run(args.input, args.output, args.days, args.warmup)
+    run(args.input, args.output, args.days, args.warmup, args.corrected)
