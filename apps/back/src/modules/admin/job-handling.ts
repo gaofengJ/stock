@@ -15,13 +15,18 @@ export const jobHandlingSource = `(SELECT related.*,
     ELSE 'normal'
   END handling
   FROM (SELECT j.*,s.id successorId,s.status successorStatus
-    FROM t_admin_job j LEFT JOIN t_admin_job s ON s.id=(
-      SELECT MAX(n.id) FROM t_admin_job n
-      WHERE j.status IN ('failed','interrupted') AND n.id>j.id
-        AND n.mode=j.mode AND n.start_date<=j.start_date AND n.end_date>=j.end_date
+    FROM t_admin_job j
+    /* Resolve successors once for failed jobs instead of scanning history for every list row. */
+    LEFT JOIN (
+      SELECT f.id, MAX(n.id) successor
+      FROM t_admin_job f JOIN t_admin_job n
+        ON n.id>f.id AND n.mode=f.mode AND n.start_date<=f.start_date AND n.end_date>=f.end_date
         AND (n.status IN ('success','failed','interrupted','paused','dismissed')
           OR (n.status IN ('queued','running','pending') AND n.active_key IS NOT NULL))
-        AND (n.status<>'success' OR (j.finished_at IS NOT NULL AND n.finished_at>=j.finished_at))
-    )
+        AND (n.status<>'success' OR (f.finished_at IS NOT NULL AND n.finished_at>=f.finished_at))
+      WHERE f.status IN ('failed','interrupted')
+      GROUP BY f.id
+    ) latest ON latest.id=j.id
+    LEFT JOIN t_admin_job s ON s.id=latest.successor
   ) related
 ) annotated`;
