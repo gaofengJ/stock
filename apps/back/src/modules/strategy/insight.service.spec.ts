@@ -137,6 +137,13 @@ describe('InsightService observation boundaries', () => {
     expect(
       await service.standardCandidates(days[0], 'fiveMaUp', TREND_DEFAULTS),
     ).toEqual(['000001.SZ']);
+    expect(
+      await service.standardCandidates(
+        days[0],
+        ['fiveMaUp', 'volumeBreakout'],
+        TREND_DEFAULTS,
+      ),
+    ).toBeUndefined();
     db.query.mockResolvedValueOnce([{ id: 1 }]);
     expect(
       await service.standardCandidates(days[0], 'fiveMaUp', TREND_DEFAULTS),

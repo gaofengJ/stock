@@ -90,6 +90,7 @@ describe('personal review', () => {
     }));
     const strategies = {
       navList: async () => tabs,
+      reviewTrends: async () => new Map(),
       labels: jest.fn(async (_date: string, codes: string[]) =>
         codes.map((tsCode) => ({ tsCode, industries: [], topics: [] })),
       ),
@@ -134,6 +135,55 @@ describe('personal review', () => {
     expect(result.items[2].capState).toBe('missing');
     expect(result.strategies[2].count).toBeNull();
     expect(result).not.toHaveProperty('holdings');
+  });
+  it('serves the compact desk from shared signals without requesting sector labels', async () => {
+    const trend = { key: 'fiveMaUp', label: '五线顺上' };
+    const candidate = {
+      tsCode: '000001.SZ',
+      name: '样本',
+      tradeDate: '2026-09-30',
+      totalMv: '100000',
+      circMv: 50,
+      close: 12,
+      trendEvidence: { streak: 1 },
+    };
+    const strategies = {
+      navList: async () => [trend],
+      publishedReview: jest.fn(),
+      reviewTrends: jest
+        .fn()
+        .mockResolvedValue(new Map([[trend.key, [candidate]]])),
+      labels: jest.fn(),
+      list: jest.fn(),
+    };
+    const service = new ReviewService(
+      { query: async () => [{}] } as any,
+      strategies as any,
+      {} as any,
+      {
+        risk: async () => ({
+          items: [{ tsCode: candidate.tsCode, type: '停牌' }],
+          sources: [],
+        }),
+      } as any,
+      new StrategyCacheService({ query: async () => [] } as any),
+    );
+    const result = await service.report('2026-09-30', 'compact');
+    expect(strategies.labels).not.toHaveBeenCalled();
+    expect(strategies.list).not.toHaveBeenCalled();
+    expect(result.items[0]).toMatchObject({
+      close: 12,
+      strategies: [trend],
+      risk: { state: 'excluded' },
+      capState: 'within',
+    });
+    expect(result.items[0]).not.toHaveProperty('trendEvidence');
+    expect(result.counts.excluded).toBe(1);
+    strategies.reviewTrends.mockRejectedValueOnce(new Error('missing window'));
+    strategies.list.mockResolvedValueOnce([candidate]);
+    expect((await service.report('2026-09-30', 'compact')).items).toEqual(
+      result.items,
+    );
   });
   it('validates holding bounds, duplicate codes and nested values', async () => {
     const invalid = [

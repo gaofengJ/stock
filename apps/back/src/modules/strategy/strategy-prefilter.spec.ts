@@ -26,6 +26,60 @@ describe('standard signal prefilter', () => {
     );
     return { service, trends, insights };
   }
+  it('uses only complete current closing quotes for the compact review', async () => {
+    const hits = [{ code: '000001.SZ', keys: ['fiveMaUp', 'volumeBreakout'] }];
+    const quotes = new Map([
+      ['000001.SZ', { tsCode: '000001.SZ', name: '样本', close: 8 }],
+    ]);
+    const insights = { standardSignals: jest.fn().mockResolvedValue(hits) };
+    const reads = { reviewQuotes: jest.fn().mockResolvedValue(quotes) };
+    const service = new StrategyService(
+      null as any,
+      null as any,
+      undefined,
+      undefined,
+      undefined,
+      reads as any,
+      insights as any,
+    );
+    const load = () =>
+      service.publishedReview(query.date, [
+        'fiveMaUp',
+        'volumeBreakout',
+        'breakoutPullback',
+      ]);
+    const result = await load();
+    expect(result?.get('fiveMaUp')).toEqual([...quotes.values()]);
+    expect(result?.get('volumeBreakout')).toEqual([...quotes.values()]);
+    expect(result?.get('breakoutPullback')).toEqual([]);
+    insights.standardSignals
+      .mockResolvedValueOnce(hits)
+      .mockResolvedValueOnce(undefined);
+    expect(await load()).toBeUndefined();
+    reads.reviewQuotes.mockResolvedValueOnce(new Map());
+    expect(await load()).toBeUndefined();
+  });
+  it('shares default history across all review trends and rechecks the union of codes', async () => {
+    const { service, trends, insights } = setup();
+    trends.history = jest.fn().mockResolvedValue({
+      items: [{ key: 'fiveMaUp', rows: [{ tsCode: '000001.SZ' }] }],
+    });
+    const result = await service.reviewTrends(query.date);
+    expect(trends.history).toHaveBeenCalledTimes(1);
+    expect(trends.history).toHaveBeenCalledWith(
+      [query.date],
+      ['volumeBreakout', 'breakoutPullback', 'fiveMaUp'],
+      TREND_DEFAULTS,
+      ['000001.SZ'],
+      true,
+    );
+    expect(result.get('fiveMaUp')).toEqual([{ tsCode: '000001.SZ' }]);
+    insights.standardCandidates
+      .mockResolvedValueOnce(['000001.SZ'])
+      .mockResolvedValueOnce(undefined);
+    await service.reviewTrends(query.date);
+    expect(trends.history.mock.calls[2][3]).toBeUndefined();
+  });
   it('keeps the trend evaluator authoritative and rechecks publication after calculating', async () => {
     const { service, trends, insights } = setup();
     const rows = await service.list(query);

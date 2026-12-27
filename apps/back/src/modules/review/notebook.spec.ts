@@ -168,7 +168,7 @@ describe('illustrated notebook', () => {
       }),
     };
     await expect(service.save(17, dto)).rejects.toThrow('000001.SZ、000002.SZ');
-    expect(report).toHaveBeenCalledWith(dto.date);
+    expect(report).toHaveBeenCalledWith(dto.date, 'compact');
     expect(transaction).not.toHaveBeenCalled();
   });
 
