@@ -191,19 +191,57 @@ export class InsightService {
     return signals;
   }
 
+  private async dailySignals(date: string) {
+    const signals = await this.research.signals(
+      {
+        date,
+        scope: 'all',
+        trajectoryDays: 1,
+        days: 20,
+        type: 'U',
+      },
+      true,
+    );
+    const keys = Object.keys(signals.readyByStrategy);
+    if (
+      !keys.length ||
+      keys.some((key) => !signals.readyByStrategy[key].includes(date))
+    )
+      throw new SyncDependencyNotReadyError('策略窗口尚未完整，等待策略数据');
+    return {
+      version: INSIGHT_VERSION,
+      parameters: TREND_DEFAULTS,
+      ready: keys,
+      items: signals.items.map((r) => ({
+        code: r.tsCode,
+        keys: [...new Set(r.strategies)],
+      })),
+    };
+  }
+
   async buildDay(
     manager: EntityManager,
     date: string,
     revisions: RevisionRow[],
+    refreshSignals = false,
   ) {
     const revision = this.revision(date, revisions);
     const previous = await manager.findOneBy(StockInsightEntity, {
       tradeDate: date,
     });
-    if (previous?.revision === revision) return;
+    if (previous?.revision === revision && !refreshSignals) return;
     if (await this.writes.excluded(manager, date))
       throw new Error('该日受主动删除保护');
     await this.sync.stage(manager, 'stock-insight', date, async () => {
+      if (previous?.revision === revision) {
+        // Re-evaluate just the default rules after an identity refresh. The
+        // relative-strength history and its source revision are unchanged.
+        await manager.update(StockInsightEntity, previous.id, {
+          signals: await this.dailySignals(date),
+          updatedAt: () => 'CURRENT_TIMESTAMP(6)',
+        });
+        return;
+      }
       const dates = (await this.calendar(date, 61, manager)).reverse();
       if (dates.length !== 61)
         throw new SyncDependencyNotReadyError('等待61个交易日数据');
@@ -298,37 +336,13 @@ export class InsightService {
         ),
       );
       const summary = rankInsights(rows);
-      const signals = await this.research.signals(
-        {
-          date,
-          scope: 'all',
-          trajectoryDays: 1,
-          days: 20,
-          type: 'U',
-        },
-        true,
-      );
-      const keys = Object.keys(signals.readyByStrategy);
-      if (
-        !keys.length ||
-        keys.some((key) => !signals.readyByStrategy[key].includes(date))
-      )
-        throw new SyncDependencyNotReadyError('策略窗口尚未完整，等待策略数据');
       await manager.save(StockInsightEntity, {
         ...previous,
         tradeDate: date,
         revision,
         data: rows,
         summary,
-        signals: {
-          version: INSIGHT_VERSION,
-          parameters: TREND_DEFAULTS,
-          ready: keys,
-          items: signals.items.map((r) => ({
-            code: r.tsCode,
-            keys: [...new Set(r.strategies)],
-          })),
-        },
+        signals: await this.dailySignals(date),
       });
     });
   }
@@ -413,6 +427,20 @@ export class InsightService {
           : await manager.find(StockInsightEntity, {
               select: ['tradeDate', 'revision'],
             });
+        // Keep the two most recent review dates available after evening
+        // identity sync, without invalidating the entire 60-day history.
+        const refreshDates = new Set<string>();
+        if (!hot && days.length) {
+          const recent = await manager.query<{ day: string }[]>(
+            `SELECT DATE_FORMAT(s.trade_date,'%Y-%m-%d') day FROM t_processed_stock_insight s
+             WHERE s.trade_date IN (?) AND (
+               EXISTS (SELECT 1 FROM t_source_stock_history h WHERE h.updated_at>s.updated_at)
+               OR EXISTS (SELECT 1 FROM t_source_bse_mapping b WHERE b.updated_at>s.updated_at)
+             )`,
+            [days.slice(0, 2)],
+          );
+          recent.forEach((row) => refreshDates.add(row.day));
+        }
         const pending = days.filter(
           (d) =>
             !protectedDates.includes(d) &&
@@ -420,6 +448,7 @@ export class InsightService {
             !records.some(
               (r) =>
                 r.tradeDate === d &&
+                !refreshDates.has(d) &&
                 (hot ||
                   (r as StockInsightEntity).revision ===
                     this.revision(d, revisions)),
@@ -466,7 +495,13 @@ export class InsightService {
         for (const date of actionable.slice(0, 3)) {
           try {
             if (hot) await this.syncHot(manager, date);
-            else await this.buildDay(manager, date, revisions);
+            else
+              await this.buildDay(
+                manager,
+                date,
+                revisions,
+                refreshDates.has(date),
+              );
             completed.push(date);
           } catch (e) {
             if (!hot && e instanceof IncompleteFactorSnapshotError) {

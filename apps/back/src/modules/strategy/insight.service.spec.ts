@@ -258,6 +258,46 @@ describe('historical hot-rank source gaps', () => {
     const sync = jest.spyOn(service, 'syncHot').mockResolvedValue(undefined);
     return { service, sync, manager };
   }
+  it('refreshes only recent stale default signals, leaving the historical series intact', async () => {
+    const { service, manager } = setup();
+    const revision = jest
+      .spyOn(service as any, 'revision')
+      .mockReturnValue('same');
+    manager.find.mockResolvedValue(
+      dates.map((tradeDate) => ({ tradeDate, revision: 'same' })),
+    );
+    manager.query
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ day: dates[0] }]);
+    manager.findOneBy = jest
+      .fn()
+      .mockResolvedValue({ id: 17, revision: 'same' });
+    manager.update = jest.fn();
+    (service as any).writes.excluded = jest.fn().mockResolvedValue(false);
+    (service as any).sync.stage = (
+      _m: any,
+      _t: string,
+      _d: string,
+      action: any,
+    ) => action();
+    const signals = jest.fn().mockResolvedValue({
+      readyByStrategy: { fiveMaUp: [dates[0]] },
+      items: [{ tsCode: '000001.SZ', strategies: ['fiveMaUp'] }],
+    });
+    (service as any).research.signals = signals;
+    const result = await service.batch(dates[2], dates[0]);
+    expect(result?.completed).toEqual([dates[0]]);
+    expect(manager.query.mock.calls[1][1]).toEqual([dates.slice(0, 2)]);
+    expect(manager.update).toHaveBeenCalledWith(StockInsightEntity, 17, {
+      updatedAt: expect.any(Function),
+      signals: expect.objectContaining({
+        items: [{ code: '000001.SZ', keys: ['fiveMaUp'] }],
+      }),
+    });
+    expect((await service.batch(dates[2], dates[0]))?.completed).toEqual([]);
+    expect(signals).toHaveBeenCalledTimes(1);
+    revision.mockRestore();
+  });
   it('具体复权缺口自动交给技术数据队列，保留快照且只标记有缺口日期', async () => {
     const { service, manager } = setup('', 0, [dates[0]]);
     const tx = { update: jest.fn(), query: jest.fn() };
