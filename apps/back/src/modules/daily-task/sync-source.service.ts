@@ -1,3 +1,4 @@
+import { isValidLimit } from '@/modules/source/limit/limit-quality';
 import { Injectable } from '@nestjs/common';
 import * as dayjs from 'dayjs';
 import { camelCase, keyBy } from 'lodash';
@@ -303,6 +304,6 @@ export class SyncSourceService {
     uniqueRows(rows, (row) => `${row.tsCode}:${row.limit}`);
     if (rows.some((row) => !['U', 'D', 'Z'].includes(row.limit)))
       throw new Error('涨跌停类型异常');
-    return rows as LimitEntity[];
+    return (rows as LimitEntity[]).filter(isValidLimit);
   }
 }

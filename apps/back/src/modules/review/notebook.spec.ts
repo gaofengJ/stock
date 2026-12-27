@@ -393,6 +393,7 @@ describe('previous notebook observations', () => {
     const query = jest
       .fn()
       .mockResolvedValueOnce([previous])
+      .mockResolvedValueOnce([bars[1], bars[0], { day: '2026-10-26' }])
       .mockResolvedValueOnce([
         { ...bars[1], pct: '10' },
         { ...bars[0], pct: '-10' },
@@ -400,12 +401,30 @@ describe('previous notebook observations', () => {
       ]);
     const [result] = await service(query).tracking(17, '2026-10-26');
     expect(query.mock.calls[0][1]).toEqual([17, '2026-10-26']);
-    expect(query.mock.calls[1][1]).toEqual([
-      previous.date,
-      '2026-10-26',
+    expect(query.mock.calls[1][1]).toEqual([previous.date, '2026-10-26']);
+    expect(query.mock.calls[2][1]).toEqual([
       ['600000.SH'],
+      ['2026-10-22', '2026-10-23', '2026-10-26'],
     ]);
     expect(result.returns).toEqual([10, -1, null]);
+  });
+  it('shares the quote query without shifting a missing session or changing saved order', async () => {
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce([previous, { ...previous, date: '2026-10-16' }])
+      .mockResolvedValueOnce(
+        [...bars.slice(0, 5)]
+          .reverse()
+          .concat([{ ...bars[0], day: '2026-10-26' }]),
+      )
+      .mockResolvedValueOnce([bars[0], bars[1], bars[3], bars[4]]);
+    const result = await service(query).tracking(17, '2026-10-26');
+    expect(query).toHaveBeenCalledTimes(3);
+    expect(result.map((r) => r.returns)).toEqual([
+      [-0.5, -1, null],
+      [-0.5, -1, null, null, null],
+    ]);
+    expect(result[1].sessions.at(-1)).toBe('2026-10-23');
   });
   it('skips reading market data when there are no previous picks', async () => {
     const query = jest.fn().mockResolvedValue([]);

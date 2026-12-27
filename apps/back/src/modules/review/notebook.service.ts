@@ -150,47 +150,62 @@ export class NotebookService {
        ORDER BY trade_date DESC LIMIT 5`,
       [owner, date],
     );
-    const groups = await Promise.all(
-      notes.map(async (note) => {
-        const picks = savedObservations(note);
-        if (!picks.length) return [];
-        // Select sessions before joining quotes. Missing/suspended days must not shift the horizon.
-        const rows = await this.db.query<
+    const groups = notes
+      .map((note) => ({ note, picks: savedObservations(note) }))
+      .filter((g) => g.picks.length);
+    if (!groups.length) return [];
+
+    // Keep the first five sessions for each observation, even if a quote is missing.
+    const calendar = await this.db.query<{ day: string }[]>(
+      `SELECT DATE_FORMAT(cal_date,'%Y-%m-%d') day FROM t_source_trade_cal
+       WHERE is_open=1 AND cal_date>? AND cal_date<=? ORDER BY cal_date`,
+      [groups[groups.length - 1].note.date, date],
+    );
+    const windows = groups.map(({ note, picks }) => ({
+      note,
+      picks,
+      sessions: calendar
+        .filter((r) => r.day > note.date)
+        .slice(0, 5)
+        .map((r) => r.day),
+    }));
+    const days = [...new Set(windows.flatMap((g) => g.sessions))];
+    const codes = [
+      ...new Set(groups.flatMap((g) => g.picks.map((p) => p.tsCode))),
+    ];
+    const rows = days.length
+      ? await this.db.query<
           { tsCode: string; day: string; pct: string | null; volume: string }[]
         >(
-          `SELECT d.ts_code tsCode,DATE_FORMAT(c.cal_date,'%Y-%m-%d') day,d.vol volume,d.pct_chg pct
-         FROM (SELECT cal_date FROM t_source_trade_cal WHERE is_open=1 AND cal_date>? AND cal_date<=?
-               ORDER BY cal_date LIMIT 5) c
-         LEFT JOIN t_source_daily d ON d.trade_date=c.cal_date AND d.ts_code IN (?)
-          AND EXISTS(SELECT 1 FROM t_sync_run r WHERE r.trade_date=c.cal_date AND r.task='daily' AND r.status='success')
-          AND NOT EXISTS(SELECT 1 FROM t_sync_day_policy p WHERE p.trade_date=c.cal_date)
-         ORDER BY c.cal_date`,
-          [note.date, date, picks.map((p) => p.tsCode)],
-        );
-        const sessions = [...new Set(rows.map((r) => r.day))];
-        const bars = new Map(rows.map((r) => [r.day + r.tsCode, r]));
-        return picks.map((pick) => {
-          let factor = 1;
-          const returns = sessions.map((day) => {
-            const bar = bars.get(day + pick.tsCode);
-            if (!bar || !(Number(bar.volume) > 0) || bar.pct == null)
-              factor = NaN;
-            else factor *= 1 + Number(bar.pct) / 100;
-            return Number.isFinite(factor)
-              ? Number(((factor - 1) * 100).toFixed(2))
-              : null;
-          });
-          return {
-            ...pick,
-            sourceDate: note.date,
-            revision: note.revision,
-            sessions,
-            returns,
-          };
+          `SELECT d.ts_code tsCode,DATE_FORMAT(d.trade_date,'%Y-%m-%d') day,d.vol volume,d.pct_chg pct
+       FROM t_source_daily d JOIN t_sync_run r ON r.trade_date=d.trade_date AND r.task='daily' AND r.status='success'
+       WHERE d.ts_code IN (?) AND d.trade_date IN (?)
+       AND NOT EXISTS(SELECT 1 FROM t_sync_day_policy p WHERE p.trade_date=d.trade_date)`,
+          [codes, days],
+        )
+      : [];
+    const bars = new Map(rows.map((r) => [r.day + r.tsCode, r]));
+    return windows.flatMap(({ note, picks, sessions }) =>
+      picks.map((pick) => {
+        let factor = 1;
+        const returns = sessions.map((day) => {
+          const bar = bars.get(day + pick.tsCode);
+          if (!bar || !(Number(bar.volume) > 0) || bar.pct == null)
+            factor = NaN;
+          else factor *= 1 + Number(bar.pct) / 100;
+          return Number.isFinite(factor)
+            ? Number(((factor - 1) * 100).toFixed(2))
+            : null;
         });
+        return {
+          ...pick,
+          sourceDate: note.date,
+          revision: note.revision,
+          sessions,
+          returns,
+        };
       }),
     );
-    return groups.flat();
   }
 
   private async validateAdditions(

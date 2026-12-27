@@ -43,6 +43,21 @@ describe('continuous chart browsing behind a shared proxy', () => {
           });
         }),
       );
+      for (let id = 1; id <= 2; id += 1) {
+        const ctx = context(
+          StrategyController,
+          StrategyController.prototype.list,
+          id,
+        );
+        for (let i = 0; i < 15; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await expect(guard.canActivate(ctx)).resolves.toBe(true);
+        }
+        // eslint-disable-next-line no-await-in-loop
+        await expect(guard.canActivate(ctx)).rejects.toMatchObject({
+          status: 429,
+        });
+      }
       const login = context(AuthController, AuthController.prototype.login);
       const access = context(
         AuthController,

@@ -23,6 +23,10 @@ import { LimitEntity } from './limit.entity';
 import { LimitDto, LimitQueryDto, LimitUpdateDto } from './limit.dto';
 import { ELimit } from './limit.enum';
 
+// 与 isValidLimit 一致，分页和聚合都在计算前排除异常记录。
+const validLimitSql =
+  "NOT (t_source_limit.limit <=> 'U' AND t_source_limit.pct_chg <= -100 AND t_source_limit.amount <=> 0)";
+
 @Injectable()
 export class LimitService {
   constructor(
@@ -65,6 +69,7 @@ export class LimitService {
         ...(tradeDate && { tradeDate }),
         ...(startDate && endDate && { tradeDate: Between(startDate, endDate) }),
       })
+      .andWhere(validLimitSql)
       .orderBy(
         `t_source_limit.${queryColumn(
           this.LimitRepository.metadata,
@@ -100,6 +105,7 @@ export class LimitService {
       .where({
         ...(startDate && endDate && { tradeDate: Between(startDate, endDate) }),
       })
+      .andWhere(validLimitSql)
       .groupBy('t_source_limit.tradeDate')
       .orderBy(
         `t_source_limit.${queryColumn(
@@ -136,6 +142,7 @@ export class LimitService {
       .where({
         ...(startDate && endDate && { tradeDate: Between(startDate, endDate) }),
       })
+      .andWhere(validLimitSql)
       .groupBy('t_source_limit.tradeDate')
       .orderBy(
         `t_source_limit.${queryColumn(
@@ -176,6 +183,7 @@ export class LimitService {
         ...(startDate && endDate && { tradeDate: Between(startDate, endDate) }),
         ...(zeroOpenTimes && { openTimes: 0 }), // 打开次数为0，代表未开板
       })
+      .andWhere(validLimitSql)
       .groupBy('t_source_limit.tradeDate')
       .orderBy(
         `t_source_limit.${queryColumn(
@@ -215,6 +223,7 @@ export class LimitService {
         ...(zeroOpenTimes && { openTimes: 0 }), // 打开次数为0，代表未开板
       })
       .andWhere('t_source_limit.limitTimes >= :limitTimes', { limitTimes })
+      .andWhere(validLimitSql)
       .groupBy('t_source_limit.tradeDate')
       .orderBy(
         `t_source_limit.${queryColumn(
@@ -252,6 +261,7 @@ export class LimitService {
         ...(limit && { limit }),
         ...(startDate && endDate && { tradeDate: Between(startDate, endDate) }),
       })
+      .andWhere(validLimitSql)
       .groupBy('t_source_limit.tradeDate')
       .orderBy(
         `t_source_limit.${queryColumn(
@@ -290,6 +300,7 @@ export class LimitService {
         ...(startDate && endDate && { tradeDate: Between(startDate, endDate) }),
       })
       .andWhere('t_source_limit.limitTimes > 1')
+      .andWhere(validLimitSql)
       .groupBy('t_source_limit.tradeDate')
       .orderBy(
         `t_source_limit.${queryColumn(

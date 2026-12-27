@@ -1,3 +1,4 @@
+import { isValidLimit } from '@/modules/source/limit/limit-quality';
 import { DailyEntity } from '@/modules/source/daily/daily.entity';
 import { LimitEntity } from '@/modules/source/limit/limit.entity';
 import { inScope, MarketScope } from './market.constants';
@@ -17,7 +18,8 @@ export type MarketDailyRow = Pick<
 export type MarketLimitRow = Pick<
   LimitEntity,
   'tsCode' | 'limit' | 'limitTimes'
->;
+> &
+  Partial<Pick<LimitEntity, 'pctChg' | 'amount'>>;
 export const percentage = (n: number, d: number) =>
   d ? Math.round((n / d) * 10000) / 100 : null;
 export interface MarketStats {
@@ -62,7 +64,9 @@ export function marketStats(
     (r) => inScope(r.tsCode, scope) && Number(r.amount) > 0,
   );
   const currentByCode = new Map(rows.map((r) => [canonical(r.tsCode), r]));
-  const list = limits.filter((r) => inScope(r.tsCode, scope));
+  const list = limits.filter(
+    (r) => isValidLimit(r) && inScope(r.tsCode, scope),
+  );
   const byType = (type: string) =>
     new Set(
       list.filter((r) => r.limit === type).map((r) => canonical(r.tsCode)),
@@ -73,7 +77,7 @@ export function marketStats(
   // 收盘封住的股票不会重复算作收盘炸板。
   up.forEach((code) => broken.delete(code));
   const previousUp = previousLimits.filter(
-    (r) => r.limit === 'U' && inScope(r.tsCode, scope),
+    (r) => r.limit === 'U' && isValidLimit(r) && inScope(r.tsCode, scope),
   );
   const previousCodes = new Set(previousUp.map((r) => canonical(r.tsCode)));
   const sample = previous

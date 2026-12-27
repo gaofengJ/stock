@@ -1,3 +1,4 @@
+import { isValidLimit } from '@/modules/source/limit/limit-quality';
 import * as dayjs from 'dayjs';
 import { ConflictException } from '@nestjs/common';
 import { DailyEntity } from '../source/daily/daily.entity';
@@ -131,10 +132,14 @@ export function calculateMood(
   previousLimits: Limit[],
 ) {
   const up = new Set(
-    limits.filter((i) => i.limit === 'U').map((i) => i.tsCode),
+    limits
+      .filter((i) => i.limit === 'U' && isValidLimit(i))
+      .map((i) => i.tsCode),
   );
   const previousUp = new Set(
-    previousLimits.filter((i) => i.limit === 'U').map((i) => i.tsCode),
+    previousLimits
+      .filter((i) => i.limit === 'U' && isValidLimit(i))
+      .map((i) => i.tsCode),
   );
   const eligible = (i: Daily) =>
     !/ST|N|C/.test(i.name) && Number(i.high) !== Number(i.low);

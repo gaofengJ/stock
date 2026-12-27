@@ -111,6 +111,9 @@ export class StrategyController {
 
   @Permit('strategy:read')
   @Get('/list')
+  @Throttle({
+    default: { limit: 15, ttl: 10000, getTracker: readThrottleTracker },
+  })
   @QueryTimeout(60000)
   @ApiOperation({ summary: '策略选股结果列表' })
   @ApiResult({ type: [DailyEntity] })
