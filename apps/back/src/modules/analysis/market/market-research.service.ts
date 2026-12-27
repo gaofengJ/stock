@@ -1,3 +1,4 @@
+import { isValidLimit } from '@/modules/source/limit/limit-quality';
 import {
   BadRequestException,
   Injectable,
@@ -57,10 +58,18 @@ export class MarketResearchService {
   }
 
   private async inputs(dates: string[], extraCodes: string[] = []) {
-    const [limits, mapping, runs] = await Promise.all([
+    const [rawLimits, mapping, runs] = await Promise.all([
       this.db.manager.find(LimitEntity, {
         where: { tradeDate: In(dates) },
-        select: ['tradeDate', 'tsCode', 'name', 'limit', 'limitTimes'],
+        select: [
+          'tradeDate',
+          'tsCode',
+          'name',
+          'limit',
+          'limitTimes',
+          'pctChg',
+          'amount',
+        ],
       }),
       this.db.manager.find(BseMappingEntity),
       this.db.manager.find(SyncRunEntity, {
@@ -69,6 +78,7 @@ export class MarketResearchService {
     ]);
     const aliases = new Map(mapping.map((r) => [r.oldCode, r.newCode]));
     const canonical = (code: string) => aliases.get(code) || code;
+    const limits = rawLimits.filter(isValidLimit);
     const codes = new Set([...limits.map((r) => r.tsCode), ...extraCodes]);
     mapping.forEach((r) => {
       if (codes.has(r.oldCode) || codes.has(r.newCode)) {

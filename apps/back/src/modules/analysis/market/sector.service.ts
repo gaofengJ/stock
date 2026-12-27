@@ -1,3 +1,4 @@
+import { isValidLimit } from '@/modules/source/limit/limit-quality';
 /* eslint-disable no-await-in-loop, no-restricted-syntax -- 数据采集按批次串行，遵守同花顺接口限频。 */
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Between, DataSource, EntityManager, LessThanOrEqual } from 'typeorm';
@@ -746,7 +747,9 @@ export class SectorService {
       stockDataReady ? limits.map((r) => canonical(r.tsCode)) : [],
     );
     const heights = new Map(
-      limits.map((r) => [canonical(r.tsCode), r.limitTimes || 0]),
+      limits
+        .filter(isValidLimit)
+        .map((r) => [canonical(r.tsCode), r.limitTimes || 0]),
     );
     const totalAmount = [...stocks.values()].reduce(
       (sum, r) => sum + Number(r.amount),

@@ -121,3 +121,14 @@ describe('市场分析统计口径', () => {
     expect(s.previousSample).toBe(1);
   });
 });
+
+it('excludes zero-turnover -100% placeholders from both limit and upgrade cohorts', () => {
+  const rows = [
+    { ...limit('600001.SH'), pctChg: '-100.00', amount: '0.00' },
+    { ...limit('600002.SH'), pctChg: '10.00', amount: '100.00' },
+    limit('600003.SH'),
+  ];
+  const stats = marketStats('all', [], rows, [], rows);
+  expect(stats.limitUp).toBe(2);
+  expect(stats.upgrades[0].denominator).toBe(2);
+});

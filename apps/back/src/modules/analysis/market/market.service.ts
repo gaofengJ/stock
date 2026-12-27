@@ -1,3 +1,4 @@
+import { isValidLimit } from '@/modules/source/limit/limit-quality';
 import {
   withoutSectorClassification,
   sectorFilterCodes,
@@ -188,6 +189,7 @@ export class MarketService {
     });
     const members = await sectorFilterCodes(this.sectors, q.sector, q.date);
     const items = list
+      .filter(isValidLimit)
       .filter(
         (r) =>
           inScope(r.tsCode, q.scope) &&
@@ -235,7 +237,9 @@ export class MarketService {
       limit: 'U',
     });
     const sectorCodes = await sectorFilterCodes(this.sectors, q.sector, q.date);
-    const limits = new Map(allCurrent.map((r) => [canonical(r.tsCode), r]));
+    const limits = new Map(
+      allCurrent.filter(isValidLimit).map((r) => [canonical(r.tsCode), r]),
+    );
     const trading = new Map(
       (await this.db.manager.findBy(DailyEntity, { tradeDate: q.date })).map(
         (r) => [canonical(r.tsCode), r],
@@ -244,6 +248,7 @@ export class MarketService {
     return {
       ...current,
       transitions: old
+        .filter(isValidLimit)
         .filter(
           (r) =>
             r.limitTimes >= 2 &&

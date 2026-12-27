@@ -97,46 +97,15 @@ export class TrendService {
   }
 
   private async factorData(rows: SnapshotVersion[], codes: Set<string>) {
-    // Small per-stock charts retain narrow projections. Broad strategy scans
-    // share stored compressed days instead of extracting each candidate in SQL.
-    if (codes.size > 20)
-      return this.factorProjections.read(rows, codes, (missing) =>
-        this.snapshotReader.read(
-          't_source_strategy_factor',
-          missing,
-          (data: TrendFactor[]) => data.filter((row) => codes.has(row[0])),
-        ),
-      );
-    const indexes = await this.snapshotReader.read(
-      't_source_strategy_factor',
-      rows,
-      (value) => value as string[],
-      ['$[*][0]'],
+    // Read the materialized compressed batches even for a short candidate list.
+    // Chart navigation has a separate single-stock projection.
+    return this.factorProjections.read(rows, codes, (missing) =>
+      this.snapshotReader.read(
+        't_source_strategy_factor',
+        missing,
+        (data: TrendFactor[]) => data.filter((row) => codes.has(row[0])),
+      ),
     );
-    const result = new Map<number, TrendFactor[]>();
-    for (let i = 0; i < rows.length; i += 4) {
-      await Promise.all(
-        rows.slice(i, i + 4).map(async (row) => {
-          const index = indexes.get(row.id);
-          if (!index) return;
-          const paths = index.flatMap((code, n) =>
-            codes.has(code) ? [`$[${n}]`] : [],
-          );
-          if (!paths.length) {
-            result.set(row.id, []);
-            return;
-          }
-          const data = await this.snapshotReader.read(
-            't_source_strategy_factor',
-            [row],
-            (value) => (paths.length === 1 ? [value] : value) as TrendFactor[],
-            paths,
-          );
-          if (data.has(row.id)) result.set(row.id, data.get(row.id)!);
-        }),
-      );
-    }
-    return result;
   }
 
   async chart(
