@@ -48,7 +48,7 @@ export default function Page() {
             </p>
             <div>{user.roles.map((r) => <Tag key={r.id} className="brand-tag">{r.name}</Tag>)}</div>
             <div className="profile-note">
-              7种颜色 · 4种款式 · 自由选择
+              可选 7 种颜色和 4 种款式
               <br />
               让每次相遇都有熟悉的模样
             </div>

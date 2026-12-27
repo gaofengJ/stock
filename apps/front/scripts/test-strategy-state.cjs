@@ -43,3 +43,32 @@ test('只有三个策略提供优化版本，旧链接、未知版本和其他�
    assert.equal(selectedProfile(key,'optimized'),undefined);
  }
 });
+const {chartSequence,tradingStats,parameterText,parameterChanges}=load('backtest-analysis');
+test('成交图按代码和信号日导航，保留首个位置及不同信号日',()=>{
+ const a={tsCode:'A',date:'2026-11-30'}, b={tsCode:'B',date:a.date}, c={...a,date:'2026-12-05'};
+ const rows=[a,a,b,c,b];
+ assert.deepEqual(chartSequence(rows),[a,b,c]);
+ assert.equal(rows.length,5);
+});
+test('收盘仓位含空仓日，盈利因子与连续亏损只统计平仓',()=>{
+ const daily=[{assets:100,cash:100},{assets:100,cash:20}];
+ const trades=[-3,null,-2,10,-1].map(pnl=>({side:pnl==null?'B':'S',pnl}));
+ const r=tradingStats({daily,trades});
+ assert.equal(r.maxStreak,2);assert.equal(r.profitFactor,10/6);assert.equal(r.exposure,40);
+ assert.equal(tradingStats({daily,trades:[]}).profitFactor,null);
+});
+test('回测设置比较保留单侧参数并按字段解释枚举',()=>{
+ assert.deepEqual(parameterChanges({holding:5,entry:'open'},{holding:5,sector:'I'}),['entry','sector']);
+ assert.equal(parameterText('rank','volumeMultiple'),'量比从高到低');
+ assert.equal(parameterText('bullish',false),'否');
+ assert.equal(parameterText('minAmount',0),'0');
+});
+test('同策略同版本可套用交易设置，保留当前选股范围和日期',()=>{
+ const {savedSettings}=load('backtest-analysis');
+ const defaults={capital:100000,holding:5,entry:'open',rank:'amount'};
+ const options={...defaults,holding:3,date:'2026-12-25',strategyType:'fiveMaUp',sector:'I'};
+ assert.deepEqual(savedSettings(options,'fiveMaUp',false,defaults),{...defaults,holding:3});
+ assert.equal(savedSettings(options,'fiveMaUp',true,defaults),undefined);
+ assert.equal(savedSettings(options,'volumeBreakout',false,defaults),undefined);
+ assert.equal(savedSettings({...options,capital:null},'fiveMaUp',false,defaults),undefined);
+});

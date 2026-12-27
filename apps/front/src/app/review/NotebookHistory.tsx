@@ -287,8 +287,8 @@ export function PreviousObservations({
       })}
       {trackingFailed && <Alert type="warning" message="观察表现暂时不可用" action={<Button size="small" onClick={() => setAttempt(attempt + 1)}>重试</Button>} />}
       {!!tracking?.length && (
-      <details open>
-        <summary>最近五篇复盘的观察表现</summary>
+      <details>
+        <summary>{`最近五篇复盘的观察表现（${tracking.length} 条）`}</summary>
         <p className="review-caption">从观察日收盘起按日涨跌幅累计，截止本次复盘日。停牌或数据缺失时不补算。</p>
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', minWidth: 440, textAlign: 'left' }}>

@@ -14,7 +14,7 @@ export const avatarStyles = [
   { id: 'bow', name: '蝴蝶结' },
 ];
 const options = avatarColors.flatMap((color) => avatarStyles.map((style) => ({
-  id: `bull-${color.id}-${style.id}`, name: `${color.name}·${style.name}`, color: color.id,
+  id: `bull-${color.id}-${style.id}`, name: `${color.name} ${style.name}`, color: color.id,
 })));
 const legacyRed: Record<string, string> = {
   'bull-admin': 'bull-red-star',

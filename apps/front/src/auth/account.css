@@ -342,3 +342,7 @@
   .guest-account-tools { gap: 8px; }
   .guest-countdown { max-width: 54px; white-space: normal; line-height: 16px; }
 }
+
+@media (max-width: 767px) {
+  body:has(.review-page :is(input, textarea, [contenteditable="true"]):focus) .feedback-floating { visibility: hidden; }
+}

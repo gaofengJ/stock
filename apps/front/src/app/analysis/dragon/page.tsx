@@ -191,8 +191,6 @@ export default function Page() {
                   <span className="dragon-stock-code">
                     {selected.tsCode}
                     {' '}
-                    ·
-                    {' '}
                     {resultDate}
                   </span>
                 </div>

@@ -71,7 +71,7 @@ export default function StockChart({
   const anchor = view?.identity === identity ? view.anchor : undefined;
   const page = view?.identity === identity ? view.page : undefined;
   const position = navigation.findIndex((row) => row.tsCode === code && (!stock?.date || row.date === stock.date));
-  const chartTitle = [stock?.name, code, neutral ? '日K' : '信号形态'].filter(Boolean).join(' ');
+  const chartTitle = [stock?.name, code, neutral ? '日K' : '信号形态', stock?.strategy && stock?.date ? `信号日 ${date}` : ''].filter(Boolean).join(' ');
   let chartStatus = '正在加载行情';
   if (error) chartStatus = '行情加载失败';
   else if (cooldownSeconds > 0) chartStatus = `请求较多，${cooldownSeconds} 秒后自动继续`;

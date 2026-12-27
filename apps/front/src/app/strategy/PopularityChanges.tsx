@@ -114,7 +114,8 @@ export function PopularityChanges({
       </Space>
       )}
       <Space wrap size={[12, 8]} className="popularity-heading">
-        <strong>同花顺日终热股 Top100</strong>
+        <strong>同花顺日终热股</strong>
+        {data?.ready && <span>{`已取得 ${data.count}/100 条`}</span>}
         {focusCode && (
         <Space>
           <span>{focusCode}</span>
@@ -125,7 +126,7 @@ export function PopularityChanges({
         <HelpTooltip label="人气变化口径" title="对比上一份实际取得的日终榜单，包含非交易日。连续上榜按榜单期数统计；缺位不判为新上榜或离榜。" />
       </Space>
       {data?.previousDate && <p className="market-note">{`对比榜单：${data.previousDate} → ${data.date}`}</p>}
-      {data?.ready && (!data.complete || !data.previousReady) && <Alert className="mb-16" type="info" message={`当日返回 ${data.count}/100 条。前后榜单有缺位时，仅比较已有排名，不将缺数据判为新上榜或离榜。`} />}
+      {data?.ready && (!data.complete || !data.previousReady) && <Alert className="mb-16" type="info" message="前后榜单有缺位时，仅比较已有排名，不将缺数据判为新上榜或离榜。" />}
       {data && !data.ready && <Alert className="mb-16" type={data.stage?.status === 'failed' ? 'warning' : 'info'} message={unavailableMessage()} />}
       <div className="popularity-filters">
         <Segmented aria-label="人气变化筛选" value={filter} onChange={(v) => setFilter(String(v))} options={[{ label: '全部', value: 'all' }, { label: '排名上升', value: 'up' }, { label: '排名下降', value: 'down' }, { label: '新上榜', value: 'new' }, { label: '离榜', value: 'exit' }]} />

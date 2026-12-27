@@ -9,7 +9,8 @@ import request from '@/api/request';
 import { errorMessage } from '@/api/errors';
 import SelectField from '@/components/SelectField';
 import SectorFilter from '@/components/SectorFilter';
-import BacktestReport, { BacktestResult, ChartStock } from './BacktestReport';
+import BacktestReport, { BacktestResult, ChartStock, ExperimentComparison } from './BacktestReport';
+import { parameterText, savedSettings } from './backtest-analysis';
 import type { OptimizedProfile } from './optimized';
 import './backtest.css';
 
@@ -68,15 +69,20 @@ export default function StrategyBacktest({
   const [job, setJob] = useState<Job>();
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<BacktestResult>();
+  const reusable = saved && savedSettings(saved.options, strategy, !!profile, preset);
+  const [fileError, setFileError] = useState('');
   const openExperiment = async (file: File) => {
     try {
       const report = JSON.parse(await file.text()) as BacktestResult;
       if (!report.rulesVersion || !report.dataVersion || !report.summary || !report.options
-          || !report.daily?.length || ![report.signals, report.trades, report.actions, report.skips].every(Array.isArray)) throw Error();
+          || !report.names || !Array.isArray(report.daily) || !report.daily.length || !Number.isFinite(report.signalCount)
+          || !report.daily.every((d) => d?.date && d.positions && Number.isFinite(d.assets) && Number.isFinite(d.drawdown))
+          || (report.benchmark != null && !Array.isArray(report.benchmark))
+          || ![report.signals, report.trades, report.actions, report.skips].every(Array.isArray)) throw Error();
       setSaved(report);
-      setError('');
+      setFileError('');
     } catch {
-      setError('无法读取回测文件，请选择“保存完整回测”生成的 JSON 文件。');
+      setFileError('无法读取回测文件，请选择“保存完整回测”生成的 JSON 文件。');
     }
   };
   const [busy, setBusy] = useState(false);
@@ -244,43 +250,25 @@ export default function StrategyBacktest({
         </label>
         {saved && <Button size="small" onClick={() => setSaved(undefined)}>关闭存档</Button>}
       </div>
+      {fileError && <Alert type="error" message={fileError} showIcon />}
       {saved && (
       <section className="bt-archive">
         <strong>
-          已保存的实验
-          {saved.options.strategyType}
-          {' '}
-          {saved.options.variant === 'optimized' ? '优化版' : '原版'}
+          {`存档 ${parameterText('strategyType', saved.options.strategyType)} ${saved.options.variant === 'optimized' ? '优化版' : '原版'}`}
         </strong>
-        {job?.result && (
         <div className="bt-details">
-          <span>
-            累计收益 存档
-            {saved.summary.totalReturn.toFixed(2)}
-            % 当前
-            {job.result.summary.totalReturn.toFixed(2)}
-            %
-          </span>
-          <span>
-            最大回撤 存档
-            {saved.summary.drawdown.toFixed(2)}
-            % 当前
-            {job.result.summary.drawdown.toFixed(2)}
-            %
-          </span>
-          <span>
-            已平仓 存档
-            {saved.summary.closed}
-            {' '}
-            笔 当前
-            {job.result.summary.closed}
-            {' '}
-            笔
-          </span>
-          {(saved.dataVersion !== job.result.dataVersion || saved.daily[0].date !== job.result.daily[0].date
-            || saved.daily.at(-1)?.date !== job.result.daily.at(-1)?.date) && <strong>区间或行情批次不同，请核对后再比较。</strong>}
+          {reusable && (
+            <Button
+              size="small"
+              disabled={busy || JSON.stringify(reusable) === JSON.stringify(settings)}
+              onClick={() => setSettings(reusable)}
+            >
+              套用交易设置
+            </Button>
+          )}
+          <span>{reusable ? '保留当前日期、选股条件和板块。修改后手动开始回测。' : '切换到存档对应的策略和版本后可套用交易设置。'}</span>
         </div>
-        )}
+        {job?.result && <ExperimentComparison saved={saved} current={job.result} />}
         <details open={!job?.result}>
           <summary>查看存档结果和参数</summary>
           <BacktestReport result={saved} onStock={onStock} />
@@ -289,7 +277,7 @@ export default function StrategyBacktest({
       )}
       {job?.result && <BacktestReport result={job.result} onStock={onStock} />}
       <p className="bt-note">
-        {profile ? '使用优化版选股、择时和排序规则。' : '使用各策略的标准选股参数。'}
+        {profile ? '使用优化版选股、择时和排序规则。' : '使用当前策略的选股参数。'}
         每次回测从空仓开始，可选 2 至 500 个交易日。按上一交易日总资产等权分配，参考信号日收盘价按百股取整。停牌或涨停时跳过买入，期末持仓按收盘价估值。分红按税前金额计入。日线模拟无法还原排队和部分成交。
       </p>
     </section>
