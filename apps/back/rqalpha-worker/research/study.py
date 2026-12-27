@@ -6,10 +6,11 @@ import sys
 from pathlib import Path
 
 import numpy as np
+
+from .__main__ import write
 from .metrics import Study, avg, capital
 from .panel import Panel
-from .signals import RULES, Signals, lag
-from .__main__ import write
+from .signals import RULES, Signals
 
 
 def performance(study, mask, score):

@@ -1,11 +1,11 @@
 import unittest
-from types import SimpleNamespace
+
 import numpy as np
 
 from .metrics import Study, interval
 from .panel import research_prices
 from .replay import payments
-from .signals import Signals, RULES
+from .signals import RULES, Signals
 from .test_signals import sample
 
 

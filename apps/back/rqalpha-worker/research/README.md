@@ -36,3 +36,17 @@ python -B -m research.study "$DATA" "$OUT" 500
 study.json 记录次日能否买入、未来多期、分块区间、同日同板同市值和成交额分位的未入选组对照、排名、仓位和净值。review.json 记录九种原版合并名单、36 组双向交集和排序。历史风险公告未进入合并结果。所有收益单位为百分数，增益单位为百分点。
 
 中国重工在 2025-09-16 新股上市时按 0.1339 折股并用中国船舶报价，账本保留原信号码。零股按引擎四舍五入。送股未上市前整笔顺延。顺丰 2024-11-07 合并派付只计一次，宝丰能源 2024-07-24 按中小股东分红。未知的冲突仍需要核实。
+
+## R1 研究顺序
+
+先在不同目录完成 250、500、1553 日的校正批次和 250、500 日网站口径，每个目录均运行 study。网站口径目录命名为 series250 与 series500，校正目录使用 final250、final500 和 final1553。每次研究独立保存根目录，不跨输入摘要复用产物。然后在 rqalpha-worker 依次运行以下命令。
+
+```sh
+python -B -m research.baseline "$DATA" "$REPORT"
+python -B -m research.trials "$DATA" "$DATA/final500"
+python -B -m research.experiments "$DATA" "$DATA/final500"
+python -B -m research.validate "$DATA" "$DATA/final500" "$REPORT"
+python -B -m research.publish "$DATA" "$REPORT"
+```
+
+baseline 和 publish 是 R1 截止日专用报告模板。研究结论按实测撰写，不将该模板用于其他截止日。计算部分与文字分开。experiments 保存每版变体的增删位置，用相应版本的原名单异或 changes 数组还原，位置为窗口内从零起的交易日序号乘股票数量再加代码序号。校验阶段只读训练期确定的配置，资金对照从空仓起跑，标签跨段剔除。每次实验仅汇总 JSON 进入页面，不上传原始行情或逐笔台账。tests 使用 python -B -m unittest discover。
