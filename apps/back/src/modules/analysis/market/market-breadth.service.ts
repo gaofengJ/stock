@@ -1,6 +1,12 @@
 /* eslint-disable no-await-in-loop, no-restricted-syntax -- 按日串行采集，遵守数据源30次/分钟限制。 */
 import { Injectable } from '@nestjs/common';
-import { Between, DataSource, EntityManager, LessThanOrEqual } from 'typeorm';
+import {
+  Between,
+  DataSource,
+  EntityManager,
+  In,
+  LessThanOrEqual,
+} from 'typeorm';
 import * as dayjs from 'dayjs';
 import { TushareService } from '@/shared/tushare/tushare.service';
 import { SyncWriteService } from '@/modules/daily-task/sync-write.service';
@@ -34,8 +40,15 @@ export class MarketBreadthService {
   async syncDay(manager: EntityManager, date: string, refresh = false) {
     if (
       !refresh &&
-      (await manager.countBy(MarketBreadthEntity, { tradeDate: date })) ===
-        MARKET_SCOPES.length
+      (await manager.countBy(MarketBreadthEntity, {
+        tradeDate: date,
+        scope: In(MARKET_SCOPES),
+      })) === MARKET_SCOPES.length &&
+      (await manager.findOneBy(SyncRunEntity, {
+        task: 'market-breadth',
+        tradeDate: date,
+        status: 'success',
+      }))
     )
       return;
     if (await this.writes.excluded(manager, date))
@@ -85,6 +98,8 @@ export class MarketBreadthService {
       raw.forEach((r) => {
         if (r.tradeDate !== date.replace(/-/g, ''))
           throw new Error('均线数据日期不匹配');
+        if (!/^\d{6}\.(SH|SZ|BJ)$/.test(r.tsCode))
+          throw new Error('均线数据代码异常');
         const tsCode = canonical(r.tsCode);
         // 新代码的整条后复权记录为准，不比较或混用旧代码的复权基点。
         // 历史日期仅返回旧代码时保留完整旧记录，仍按映射后的代码只计一次。
@@ -162,9 +177,10 @@ export class MarketBreadthService {
     const [hole] = await manager.query(
       `SELECT r.trade_date FROM t_sync_run r
       LEFT JOIN t_sync_day_policy p ON p.trade_date=r.trade_date
+      LEFT JOIN t_sync_run s ON s.task='market-breadth' AND s.trade_date=r.trade_date
       WHERE r.task='market' AND r.status='success' AND r.trade_date BETWEEN ? AND ?
-      AND p.trade_date IS NULL AND (SELECT COUNT(*) FROM t_processed_market_breadth b WHERE b.trade_date=r.trade_date)<6 LIMIT 1`,
-      [start, end],
+      AND p.trade_date IS NULL AND (s.id IS NULL OR s.status<>'success' OR (SELECT COUNT(*) FROM t_processed_market_breadth b WHERE b.trade_date=r.trade_date AND b.scope IN (?) AND JSON_CONTAINS_PATH(b.data,'all','$.ma20','$.ma60','$.total'))<>?) LIMIT 1`,
+      [start, end, MARKET_SCOPES, MARKET_SCOPES.length],
     );
     if (!hole) return;
     const [failed] = await manager.query(
@@ -183,14 +199,20 @@ export class MarketBreadthService {
     if (start > end) throw new Error('起止日期顺序错误');
     return this.writes.withLock(
       async (manager) => {
-        const rows: { date: string; failed?: number }[] = await manager.query(
-          `SELECT DATE_FORMAT(r.trade_date,'%Y-%m-%d') date,IF(s.status='failed',1,0) failed FROM t_sync_run r
+        const rows: { date: string; failed?: number; lastAttempt?: number }[] =
+          await manager.query(
+            `SELECT DATE_FORMAT(r.trade_date,'%Y-%m-%d') date,IF(s.status='failed',1,0) failed, IF(s.status='failed',UNIX_TIMESTAMP(s.updated_at),0) lastAttempt FROM t_sync_run r
         LEFT JOIN t_sync_day_policy p ON p.trade_date=r.trade_date
         LEFT JOIN t_sync_run s ON s.task='market-breadth' AND s.trade_date=r.trade_date
         WHERE r.task='market' AND r.status='success' AND r.trade_date BETWEEN ? AND ? AND p.trade_date IS NULL
-        AND (SELECT COUNT(*) FROM t_processed_market_breadth b WHERE b.trade_date=r.trade_date)<6 ORDER BY r.trade_date DESC`,
-          [start, end < latestSyncDate() ? end : latestSyncDate()],
-        );
+        AND (s.id IS NULL OR s.status<>'success' OR (SELECT COUNT(*) FROM t_processed_market_breadth b WHERE b.trade_date=r.trade_date AND b.scope IN (?) AND JSON_CONTAINS_PATH(b.data,'all','$.ma20','$.ma60','$.total'))<>?) ORDER BY r.trade_date DESC`,
+            [
+              start,
+              end < latestSyncDate() ? end : latestSyncDate(),
+              MARKET_SCOPES,
+              MARKET_SCOPES.length,
+            ],
+          );
         const completed: string[] = [];
         const failures: string[] = [];
         // 历史异常不占满每个批次；新交易日和未尝试日期仍优先，最后再复核失败日。
@@ -198,12 +220,13 @@ export class MarketBreadthService {
           .sort(
             (a, b) =>
               Number(a.failed || 0) - Number(b.failed || 0) ||
+              Number(a.lastAttempt || 0) - Number(b.lastAttempt || 0) ||
               b.date.localeCompare(a.date),
           )
           .slice(0, 3);
         for (const row of selected) {
           try {
-            await this.syncDay(manager, row.date);
+            await this.syncDay(manager, row.date, true);
             completed.push(row.date);
           } catch (e) {
             failures.push(`${row.date}: ${e.message}`);

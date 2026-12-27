@@ -2,12 +2,30 @@ import {
   calculateMood,
   latestSyncDate,
   normalizeDate,
+  nextSyncDates,
   shanghaiDate,
   sourceThrottleDelay,
   referenceNeedsRefresh,
 } from './sync.utils';
 
 describe('同步日期与情绪计算', () => {
+  it('未处理日期优先，失败日按最近失败时间轮转', async () => {
+    const days = ['2026-12-25', '2026-12-24', '2026-12-23', '2026-12-22'];
+    const query = jest
+      .fn()
+      .mockResolvedValue([
+        { day: days[1] },
+        { day: days[2] },
+        { day: days[0] },
+      ]);
+    expect(
+      await nextSyncDates({ query } as any, days, ['strategy-factor']),
+    ).toEqual([days[3], days[1], days[2]]);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('ORDER BY MAX(updated_at)'),
+      [['strategy-factor'], days],
+    );
+  });
   it('晚间首次同步刷新凌晨名录，后续批次复用晚间快照', () => {
     const early = new Date('2026-10-14T16:14:14Z');
     const evening = new Date('2026-10-15T12:30:00Z');

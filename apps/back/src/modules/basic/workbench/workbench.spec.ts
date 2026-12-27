@@ -99,7 +99,10 @@ describe('basic workbench temporal and source safety', () => {
     expect(source.queryData).toHaveBeenCalledTimes(1);
     resolve!({
       code: 0,
-      data: { fields: ['ts_code'], items: [['000001.SZ']] },
+      data: {
+        fields: ['ts_code', 'trade_date'],
+        items: [['000001.SZ', '20260930']],
+      },
     });
     await new Promise((done) => {
       setTimeout(done, 5);
@@ -107,13 +110,50 @@ describe('basic workbench temporal and source safety', () => {
     expect(manager.upsert).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        rows: [{ ts_code: '000001.SZ' }],
+        rows: [{ ts_code: '000001.SZ', trade_date: '20260930' }],
         error: null,
       }),
       ['snapshotKey'],
     );
   });
 
+  it.each([
+    ['stock_st', { trade_date: '20260930' }, [['000001.SZ', '20261008']]],
+    ['stock_st', { trade_date: '20260930' }, []],
+    ['fina_audit', { ts_code: '000001.SZ' }, [['000002.SZ', '20260930']]],
+  ] as const)(
+    '请求范围不符或意外空结果时保留旧资料 %#',
+    async (source, params, items) => {
+      const rows = [{ ts_code: '000001.SZ', trade_date: '20260930' }];
+      const manager = {
+        findOneBy: async () => ({
+          rows,
+          fetchedAt: new Date(),
+          retryAt: new Date(0),
+        }),
+        upsert: jest.fn(),
+      };
+      const service = new BasicSnapshotService(
+        { manager } as any,
+        {
+          queryData: async () => ({
+            code: 0,
+            data: { fields: ['ts_code', 'trade_date'], items },
+          }),
+        } as any,
+        { withLock: (fn: any) => fn(manager) } as any,
+      );
+      await service.read(source, params);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 10);
+      });
+      expect(manager.upsert).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ rows, error: expect.any(String) }),
+        ['snapshotKey'],
+      );
+    },
+  );
   it('preserves a good snapshot after source failure, with a retry cooldown', async () => {
     const rows = [{ ts_code: '000001.SZ' }];
     const manager = {

@@ -516,6 +516,15 @@ export class JobsService implements OnApplicationBootstrap {
           result.protectedDates.length > 0 && result.remaining === 0;
         let status = result.remaining ? 'queued' : 'success';
         if (result.failures.length || result.retryAt) status = 'pending';
+        // 部分日期失败时，先继续尚未处理的日期。只有确实新增完成日期时
+        // 才保留重试额度，避免空转。权限与配额错误始终立即停止。
+        if (
+          result.failures.length &&
+          !result.retryAt &&
+          done.length > completed.length &&
+          result.remaining > result.failures.length
+        )
+          status = 'queued';
         if (permanent || blocked) status = 'failed';
         const error =
           [

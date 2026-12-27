@@ -38,6 +38,9 @@ export function readSnapshot(
   ) {
     throw new Error(`数据源响应失败: ${response.message || code}`);
   }
+  const keys = data.fields.map((field) => camelCase(field));
+  if (new Set(keys).size !== keys.length || keys.some((key) => !key))
+    throw new Error('数据源字段重复或无效');
   if (required.some((field) => !data.fields.includes(field)))
     throw new Error('数据源缺少必需字段');
   if (!allowEmpty && !data.items.length) throw new Error('数据源返回空快照');
@@ -45,17 +48,39 @@ export function readSnapshot(
     if (!Array.isArray(values) || values.length !== data.fields.length)
       throw new Error('数据源行结构异常');
     const row = Object.fromEntries(
-      data.fields.map((field, index) => [camelCase(field), values[index]]),
+      keys.map((key, index) => [key, values[index]]),
     );
     if (
       required.some(
         (field) =>
-          row[camelCase(field)] == null || row[camelCase(field)] === '',
+          row[camelCase(field)] == null ||
+          String(row[camelCase(field)]).trim() === '',
       )
     )
       throw new Error('数据源必需字段为空');
     return row;
   });
+}
+
+export function validBar(row: Record<string, unknown>) {
+  const [open, high, low, close, pre, vol, amount] = [
+    'open',
+    'high',
+    'low',
+    'close',
+    'preClose',
+    'vol',
+    'amount',
+  ].map((k) => Number(row[k]));
+  return (
+    [open, high, low, close, pre, vol, amount].every(Number.isFinite) &&
+    low > 0 &&
+    pre > 0 &&
+    low <= Math.min(open, close) &&
+    high >= Math.max(open, close) &&
+    vol >= 0 &&
+    amount >= 0
+  );
 }
 
 function uniqueRows(
@@ -118,6 +143,12 @@ export class SyncSourceService {
     ) {
       throw new Error('交易日历不完整');
     }
+    let previous = sorted[0].preTradeDate;
+    sorted.forEach((row) => {
+      if (row.preTradeDate !== previous || previous >= row.calDate)
+        throw new Error('交易日历前置交易日不连续');
+      if (row.isOpen) previous = row.calDate;
+    });
     return normalized as TradeCalEntity[];
   }
 
@@ -129,6 +160,14 @@ export class SyncSourceService {
       'list_date',
     ]);
     uniqueRows(rows, (row) => row.tsCode);
+    if (
+      rows.some(
+        (row) =>
+          !/^\d{6}\.(SH|SZ|BJ)$/.test(row.tsCode) ||
+          row.tsCode.slice(0, 6) !== String(row.symbol),
+      )
+    )
+      throw new Error('股票代码和证券代码不一致');
     return rows.map((row) => ({
       ...row,
       area: row.area || '',
@@ -175,6 +214,12 @@ export class SyncSourceService {
       dateRows(rows, date);
       uniqueRows(rows, (row) => row.tsCode);
     });
+    if (
+      daily.some(
+        (row) => !/^\d{6}\.(SH|SZ|BJ)$/.test(row.tsCode) || !validBar(row),
+      )
+    )
+      throw new Error('日线代码、价格或成交数据异常');
     const stockByCode = keyBy(stocks, 'tsCode');
     if (
       !marketCoverage(
@@ -188,12 +233,14 @@ export class SyncSourceService {
     const basicCodes = new Set(basic.map((row) => row.tsCode));
     // stk_limit includes B shares, while daily/daily_basic cover A shares.
     // Some upstream limit rows label Shanghai 900xxx B shares as .BJ.
-    // Exclude only limit-only B-share codes absent from the stock catalog;
+    // Exclude limit-only B shares and fund prefixes absent from the stock catalog;
     // unknown A shares and every code carrying quote/basic evidence still
     // go through the strict missing-quote and suspension checks below.
     const stockLimits = limits.filter(
       (row) =>
-        !/^(20\d{4}\.SZ|900\d{3}\.(SH|BJ))$/.test(row.tsCode) ||
+        !/^(20\d{4}\.SZ|900\d{3}\.(SH|BJ)|1\d{5}\.SZ|5\d{5}\.SH)$/.test(
+          row.tsCode,
+        ) ||
         stockByCode[row.tsCode] ||
         dailyCodes.has(row.tsCode) ||
         basicCodes.has(row.tsCode),

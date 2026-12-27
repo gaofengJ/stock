@@ -515,6 +515,35 @@ export class BasicSnapshotService implements OnModuleInit {
               data.fields.map((field, i) => [field, values[i]]),
             );
           });
+          // 不同公告的起止日期含义各异，只对明确指定的单日、单股请求严格比对。
+          if (
+            params.trade_date &&
+            (!data.fields.includes('trade_date') ||
+              rows.some(
+                (row) =>
+                  String(row.trade_date).replace(/-/g, '') !==
+                  String(params.trade_date).replace(/-/g, ''),
+              ))
+          )
+            throw new Error('来源返回其他交易日的资料');
+          if (
+            typeof params.ts_code === 'string' &&
+            /^\d{6}\.[A-Z]{2}$/.test(params.ts_code) &&
+            rows.some((row) => row.ts_code !== params.ts_code)
+          )
+            throw new Error('来源返回其他证券的资料');
+          if (
+            !rows.length &&
+            cached?.rows.length &&
+            (params.trade_date ||
+              [
+                'fina_indicator',
+                'balancesheet',
+                'fina_audit',
+                'stock_company',
+              ].includes(source))
+          )
+            throw new Error('来源意外返回空快照');
           if (Buffer.byteLength(JSON.stringify(rows)) > 12 * 1024 * 1024)
             throw new Error('来源快照超过体积上限');
           record = {

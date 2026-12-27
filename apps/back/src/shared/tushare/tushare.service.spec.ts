@@ -49,6 +49,44 @@ describe('Tushare 请求失败处理', () => {
     );
   });
 
+  it('上游缩短每页但明确还有后续时，按实际长度翻页，交互与后台语义一致', async () => {
+    const reply = (code: string, more: boolean) => ({
+      data: {
+        code: 0,
+        data: { fields: ['ts_code'], items: [[code]], has_more: more },
+      },
+    });
+    request
+      .mockResolvedValueOnce(reply('a', true))
+      .mockResolvedValueOnce(reply('b', false))
+      .mockResolvedValueOnce(reply('a', true))
+      .mockResolvedValueOnce(reply('b', false));
+    const batch = await service.queryData('daily', {}, 'ts_code', 5000);
+    const live = await service.queryLiveData(
+      'daily',
+      {},
+      'ts_code',
+      5000,
+      Date.now() + 5000,
+    );
+    expect(live.items).toEqual([['a'], ['b']]);
+    expect(batch.data).toEqual(live);
+    expect(request.mock.calls.map(([r]) => r.data.params.offset)).toEqual([
+      0, 1, 0, 1,
+    ]);
+  });
+  it.each([
+    { fields: ['ts_code'], items: [], has_more: true },
+    { fields: ['ts_code', 'ts_code'], items: [['a', 'b']] },
+    { fields: ['ts_code'], items: [['a', 'b']] },
+  ])('拒绝空转或结构损坏的分页 %#', async (data) => {
+    request.mockResolvedValue({ data: { code: 0, data } });
+    await expect(
+      service.queryData('daily', {}, undefined, 5000),
+    ).rejects.toThrow('分页');
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
   it('限流最多尝试三次，失败不会假装成功', async () => {
     request.mockResolvedValue({
       data: { code: -2001, msg: '每分钟访问次数超限' },

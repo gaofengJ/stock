@@ -258,6 +258,41 @@ describe('historical hot-rank source gaps', () => {
     const sync = jest.spyOn(service, 'syncHot').mockResolvedValue(undefined);
     return { service, sync, manager };
   }
+  it('成功记录中的残缺日终榜会补抓，原有完整日期不会重复请求', async () => {
+    const { manager, sync, service } = setup('', 0, dates);
+    manager.find.mockImplementation(async (entity: any) =>
+      entity === SyncRunEntity ? [] : dates.map((tradeDate) => ({ tradeDate })),
+    );
+    manager.query
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ day: dates[1] }]);
+    expect(await service.batch(dates[2], dates[0], true)).toMatchObject({
+      completed: [dates[1]],
+      remaining: 0,
+    });
+    expect(sync).toHaveBeenCalledTimes(1);
+  });
+  it('拒绝仅返回几行的日终人气榜并保留既有记录', async () => {
+    const { manager, sync, service } = setup();
+    sync.mockRestore();
+    manager.findOneBy = jest.fn().mockResolvedValue(null);
+    manager.save = jest.fn();
+    manager.find.mockResolvedValue([]);
+    (service as any).writes.excluded = async () => false;
+    (service as any).sync.stage = (_m: any, _t: any, _d: any, action: any) =>
+      action();
+    (service as any).source.queryData = async () => ({
+      code: 0,
+      data: {
+        fields: ['trade_date', 'ts_code', 'rank', 'rank_time'],
+        items: [['20200930', '000001.SZ', 1, '2020-09-30 22:30:35']],
+      },
+    });
+    await expect(service.syncHot(manager, dates[0])).rejects.toThrow(
+      '覆盖不足',
+    );
+    expect(manager.save).not.toHaveBeenCalled();
+  });
   it('refreshes only recent stale default signals, leaving the historical series intact', async () => {
     const { service, manager } = setup();
     const revision = jest

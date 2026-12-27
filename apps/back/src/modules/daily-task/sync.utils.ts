@@ -1,3 +1,4 @@
+import type { EntityManager } from 'typeorm';
 import { isValidLimit } from '@/modules/source/limit/limit-quality';
 import * as dayjs from 'dayjs';
 import { ConflictException } from '@nestjs/common';
@@ -89,7 +90,9 @@ export function permanentSyncError(error: unknown): boolean {
 
 /** 失败的同一历史范围每日最多自动开启一轮；新交易日和人工重试不受此限制。 */
 export function automaticSyncRetryBlocked(
-  failure: { error?: string; updatedAt: Date; endDate?: string } | undefined,
+  failure:
+    | { error?: string | null; updatedAt: Date; endDate?: string }
+    | undefined,
   end: string,
   now = new Date(),
 ): boolean {
@@ -101,6 +104,24 @@ export function automaticSyncRetryBlocked(
     end <= failure.endDate &&
     now.getTime() - new Date(failure.updatedAt).getTime() < 24 * 60 * 60 * 1000
   );
+}
+
+/** 先处理未失败的日期，再按上次失败时间轮换。进程重启后也不会总取同三天。 */
+export async function nextSyncDates(
+  manager: EntityManager,
+  dates: string[],
+  tasks: string[],
+  count = 3,
+) {
+  if (dates.length <= count) return dates;
+  const deferred = await manager.query<{ day: string }[]>(
+    `SELECT DATE_FORMAT(trade_date,'%Y-%m-%d') day FROM t_sync_run
+     WHERE task IN (?) AND trade_date IN (?) AND status IN ('failed','pending','running')
+     GROUP BY trade_date ORDER BY MAX(updated_at),trade_date`,
+    [tasks, dates],
+  );
+  const delayed = new Set(deferred.map((r) => r.day));
+  return [...dates.filter((d) => !delayed.has(d)), ...delayed].slice(0, count);
 }
 
 export function eveningSlot(now: Date): string | undefined {

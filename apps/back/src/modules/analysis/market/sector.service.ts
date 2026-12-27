@@ -388,7 +388,7 @@ export class SectorService {
           throw new Error('板块成分日期受主动删除保护');
         const sectors = await this.catalog(manager, shanghaiDate());
         const pending: { date: string }[] = await manager.query(
-          `SELECT DATE_FORMAT(r.trade_date,'%Y-%m-%d') date FROM t_sync_run r LEFT JOIN t_sync_run s ON s.task='ths-daily' AND s.trade_date=r.trade_date AND s.status='success' LEFT JOIN t_sync_day_policy p ON p.trade_date=r.trade_date WHERE r.task='market' AND r.status='success' AND r.trade_date BETWEEN ? AND ? AND s.id IS NULL AND p.trade_date IS NULL ORDER BY r.trade_date DESC`,
+          `SELECT DATE_FORMAT(r.trade_date,'%Y-%m-%d') date FROM t_sync_run r LEFT JOIN t_sync_run s ON s.task='ths-daily' AND s.trade_date=r.trade_date LEFT JOIN t_sync_day_policy p ON p.trade_date=r.trade_date WHERE r.task='market' AND r.status='success' AND r.trade_date BETWEEN ? AND ? AND (s.id IS NULL OR s.status<>'success' OR NOT EXISTS (SELECT 1 FROM t_source_ths_daily b WHERE b.trade_date=r.trade_date)) AND p.trade_date IS NULL ORDER BY IF(s.status='failed',s.updated_at,NULL), r.trade_date DESC`,
           [start, end],
         );
         const snapshots = new Set(

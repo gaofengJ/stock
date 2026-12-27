@@ -75,6 +75,26 @@ describe('source cooldown and existing job lifecycle', () => {
     waitingReason: '等待源端补齐：2026-08-18',
   });
 
+  it.each([
+    ['接口暂时不可用', 2, 'queued', 4],
+    ['接口暂时不可用', 1, 'failed', 5],
+    ['每日配额耗尽', 2, 'failed', 5],
+  ])(
+    '独立日期仍可推进时保留重试预算，最后的故障和配额仍停止 %s %#',
+    async (error, remaining, status, retries) => {
+      const test = setup({
+        completed: ['2026-09-29'],
+        failures: [error],
+        remaining,
+        protectedDates: [],
+      });
+      await (test.service as any).tickMarket();
+      const [, args] = test.manager.query.mock.calls.find(([sql]) =>
+        sql.startsWith('UPDATE t_admin_job SET status=?'),
+      )!;
+      expect([args[0], args[4]]).toEqual([status, retries]);
+    },
+  );
   it('persists source expiry and keeps ownership without exhausting four prior failures', async () => {
     const result = waiting();
     const test = setup(result);
