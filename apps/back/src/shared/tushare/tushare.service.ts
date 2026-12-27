@@ -9,6 +9,8 @@ export type ITushareData = {
   items: any[];
 };
 
+export class TusharePaginationError extends Error {}
+
 class TushareRequestError extends Error {
   constructor(
     message: string,
@@ -88,18 +90,18 @@ export class TushareService {
         throw new Error(`${api} 返回结构异常`);
       if (!output) output = { fields: data.fields, items: [] };
       if (JSON.stringify(output.fields) !== JSON.stringify(data.fields))
-        throw new Error(`${api} 分页字段不一致`);
+        throw new TusharePaginationError(`${api} 分页字段不一致`);
       if (data.items.length) {
         const signature = JSON.stringify(data.items);
         if (signatures.has(signature))
-          throw new Error(`${api} 分页重复，拒绝不完整快照`);
+          throw new TusharePaginationError(`${api} 分页重复，拒绝不完整快照`);
         signatures.add(signature);
       }
       output.items.push(...data.items);
       if (data.items.length < pageSize)
         return { code: 0, message: 'success', data: output };
     }
-    throw new Error(`${api} 超出单次同步安全上限`);
+    throw new TusharePaginationError(`${api} 超出单次同步安全上限`);
   }
 
   private async request(config: AxiosRequestConfig) {
