@@ -5,9 +5,42 @@ import {
   readSnapshot,
   SyncSourceService,
   marketCoverage,
+  validBar,
 } from './sync-source.service';
 
 describe('同步数据校验', () => {
+  it('开收盘价必须处于高低价之间，成交量和金额不能为负', () => {
+    const row = {
+      open: 10,
+      close: 11,
+      low: 9,
+      high: 11,
+      preClose: 9,
+      vol: 5,
+      amount: 20,
+    };
+    expect(validBar(row)).toBe(true);
+    [
+      { low: 11 },
+      { high: 10 },
+      { vol: -1 },
+      { amount: -1 },
+      { preClose: 0 },
+      { open: NaN },
+    ].forEach((bad) => expect(validBar({ ...row, ...bad })).toBe(false));
+  });
+  it('拒绝归一化后重名的字段，避免覆盖代码', () => {
+    expect(() =>
+      readSnapshot(
+        {
+          code: 0,
+          message: '',
+          data: { fields: ['ts_code', 'tsCode'], items: [['A', 'B']] },
+        },
+        ['ts_code'],
+      ),
+    ).toThrow('重复');
+  });
   it('拒绝整座交易所缺失的行情，但不要求尚未上市的历史市场', () => {
     const stocks = Array.from({ length: 20 }, (_, n) => ({
       tsCode: `${830000 + n}.BJ`,
@@ -52,7 +85,7 @@ describe('同步数据校验', () => {
   it('按字段名映射交易日历而非依赖上游字段顺序', async () => {
     const items = Array.from({ length: 366 }, (_, index) => [
       1,
-      '20191231',
+      dayjs('2019-12-31').add(index, 'day').format('YYYYMMDD'),
       dayjs('2020-01-01').add(index, 'day').format('YYYYMMDD'),
     ]);
     const api = {
@@ -70,6 +103,8 @@ describe('同步数据校验', () => {
         { calDate: '2020-01-01', isOpen: 1, preTradeDate: '2019-12-31' },
       ]),
     );
+    items[8][1] = '20200101';
+    await expect(service.calendar(2020)).rejects.toThrow('前置交易日');
     items.pop();
     await expect(service.calendar(2020)).rejects.toThrow('交易日历不完整');
   });
@@ -104,6 +139,8 @@ describe('同步数据校验', () => {
           items: [
             ['000001.SZ', '20240701', 11, 9],
             ['000002.SZ', '20240701', 11, 9],
+            ['159001.SZ', '20240701', 11, 9],
+            ['510300.SH', '20240701', 11, 9],
           ],
         },
       }),

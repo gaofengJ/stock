@@ -19,6 +19,7 @@ import {
   latestSyncDate,
   normalizeDate,
   automaticSyncRetryBlocked,
+  nextSyncDates,
   permanentSyncError,
   shanghaiDate,
   SyncDependencyNotReadyError,
@@ -224,16 +225,17 @@ export class InsightService {
     date: string,
     revisions: RevisionRow[],
     refreshSignals = false,
+    rebuild = false,
   ) {
     const revision = this.revision(date, revisions);
     const previous = await manager.findOneBy(StockInsightEntity, {
       tradeDate: date,
     });
-    if (previous?.revision === revision && !refreshSignals) return;
+    if (!rebuild && previous?.revision === revision && !refreshSignals) return;
     if (await this.writes.excluded(manager, date))
       throw new Error('该日受主动删除保护');
     await this.sync.stage(manager, 'stock-insight', date, async () => {
-      if (previous?.revision === revision) {
+      if (!rebuild && previous?.revision === revision) {
         // Re-evaluate just the default rules after an identity refresh. The
         // relative-strength history and its source revision are unchanged.
         await manager.update(StockInsightEntity, previous.id, {
@@ -441,6 +443,28 @@ export class InsightService {
           );
           recent.forEach((row) => refreshDates.add(row.day));
         }
+        // 只读取不完整快照的日期，避免把多个月的复盘明细加载到内存。
+        const broken = new Set<string>();
+        if (days.length && records.length) {
+          const invalid = await manager.query<{ day: string }[]>(
+            hot
+              ? `SELECT DATE_FORMAT(h.trade_date,'%Y-%m-%d') day FROM t_source_ths_hot h
+             LEFT JOIN t_sync_run r ON r.task='ths-hot' AND r.trade_date=h.trade_date
+             WHERE h.trade_date IN (?) AND (r.id IS NULL OR r.status<>'success'
+             OR JSON_TYPE(h.data)<>'ARRAY' OR JSON_LENGTH(h.data) NOT BETWEEN 95 AND 100
+             OR LEFT(h.rank_time,15)<>CONCAT(h.trade_date,' 22:3'))`
+              : `SELECT DATE_FORMAT(s.trade_date,'%Y-%m-%d') day FROM t_processed_stock_insight s
+             LEFT JOIN t_sync_run r ON r.task='stock-insight' AND r.trade_date=s.trade_date
+             LEFT JOIN t_sync_run d ON d.task='daily' AND d.trade_date=s.trade_date
+             WHERE s.trade_date IN (?) AND (r.id IS NULL OR r.status<>'success'
+             OR JSON_TYPE(s.data)<>'ARRAY' OR JSON_LENGTH(s.data)=0
+             OR (d.status='success' AND JSON_LENGTH(s.data)<>d.daily_count)
+             OR JSON_TYPE(s.summary)<>'OBJECT' OR JSON_LENGTH(s.summary)<>6
+             OR s.signals IS NULL OR JSON_TYPE(s.signals)<>'OBJECT')`,
+            [days],
+          );
+          invalid.forEach((r) => broken.add(r.day));
+        }
         const pending = days.filter(
           (d) =>
             !protectedDates.includes(d) &&
@@ -448,6 +472,7 @@ export class InsightService {
             !records.some(
               (r) =>
                 r.tradeDate === d &&
+                !broken.has(d) &&
                 !refreshDates.has(d) &&
                 (hot ||
                   (r as StockInsightEntity).revision ===
@@ -492,7 +517,9 @@ export class InsightService {
         const completed: string[] = [];
         const failures: string[] = [];
         const dependencyWaiting = new Map<string, string>();
-        for (const date of actionable.slice(0, 3)) {
+        for (const date of await nextSyncDates(manager, actionable, [
+          hot ? 'ths-hot' : 'stock-insight',
+        ])) {
           try {
             if (hot) await this.syncHot(manager, date);
             else
@@ -501,6 +528,7 @@ export class InsightService {
                 date,
                 revisions,
                 refreshDates.has(date),
+                broken.has(date),
               );
             completed.push(date);
           } catch (e) {
@@ -653,6 +681,8 @@ export class InsightService {
         new Set(rows.map((r) => r.rank)).size !== rows.length
       )
         throw new Error('日终人气榜为空或排名重复');
+      // 日终榜为百强榜，历史上源端偶有缺一两名，不能将截断的几行当成完整榜单。
+      if (rows.length < 95) throw new Error('日终人气榜覆盖不足95%，等待补齐');
       const old = await manager.findOneBy(ThsHotEntity, { tradeDate: date });
       await manager.save(ThsHotEntity, {
         ...old,

@@ -7,9 +7,26 @@ import { EGlobalTushareConfig } from '@/types/common.enum';
 export type ITushareData = {
   fields: string[];
   items: any[];
+  has_more?: boolean;
 };
 
 export class TusharePaginationError extends Error {}
+
+// 部分接口的实际页长低于请求的 limit，必须按已返回条数推进。
+function hasNextPage(api: string, page: ITushareData, limit: number) {
+  if (
+    page.items.length > limit ||
+    new Set(page.fields).size !== page.fields.length ||
+    page.fields.some((f) => typeof f !== 'string' || !f.trim()) ||
+    page.items.some(
+      (row) => !Array.isArray(row) || row.length !== page.fields.length,
+    )
+  )
+    throw new TusharePaginationError(`${api} 分页行或字段异常`);
+  if (page.has_more === true && !page.items.length)
+    throw new TusharePaginationError(`${api} 分页未推进，拒绝不完整快照`);
+  return page.has_more === true || page.items.length === limit;
+}
 
 class TushareRequestError extends Error {
   constructor(
@@ -41,7 +58,7 @@ export class TushareService {
         timeout: Math.min(6500, remaining),
         data: {
           api_name: api,
-          params: { ...params, limit: pageSize, offset: page * pageSize },
+          params: { ...params, limit: pageSize, offset: output.items.length },
           fields,
         },
       });
@@ -60,7 +77,7 @@ export class TushareService {
       if (output.items.length + data.items.length > 24000)
         throw new Error('来源记录较多，请缩小查询范围');
       output.items.push(...data.items);
-      if (data.items.length < pageSize) return output;
+      if (!hasNextPage(api, data, pageSize)) return output;
     }
     throw new Error('来源资料未完整取得，请缩小查询范围');
   }
@@ -75,7 +92,12 @@ export class TushareService {
   ): Promise<IBaseRes<ITushareData>> {
     let output: ITushareData | undefined;
     const signatures = new Set<string>();
-    for (let offset = 0; offset < 100000; offset += pageSize) {
+    let offset = 0;
+    for (
+      let page = 0;
+      offset < 100000 && page < Math.max(100, Math.ceil(100000 / pageSize));
+      page += 1
+    ) {
       // eslint-disable-next-line no-await-in-loop
       const response = await this.request({
         timeout,
@@ -97,8 +119,10 @@ export class TushareService {
           throw new TusharePaginationError(`${api} 分页重复，拒绝不完整快照`);
         signatures.add(signature);
       }
+      if (output.items.length + data.items.length > 100000) break;
       output.items.push(...data.items);
-      if (data.items.length < pageSize)
+      offset = output.items.length;
+      if (!hasNextPage(api, data, pageSize))
         return { code: 0, message: 'success', data: output };
     }
     throw new TusharePaginationError(`${api} 超出单次同步安全上限`);
@@ -214,15 +238,10 @@ export class TushareService {
    * @returns Promise<IBaseRes>
    */
   getTradeCal(year: string): Promise<IBaseRes<ITushareData>> {
-    return this.request({
-      data: {
-        api_name: 'trade_cal',
-        params: {
-          exchange: 'SSE',
-          start_date: `20200101`, // 开始时间默认2020-01-01
-          end_date: `${year}1231`,
-        },
-      },
+    return this.queryData('trade_cal', {
+      exchange: 'SSE',
+      start_date: '20200101',
+      end_date: `${year}1231`,
     });
   }
 
@@ -272,10 +291,6 @@ export class TushareService {
    * @returns Promise<IBaseRes>
    */
   getActiveFunds(): Promise<IBaseRes<ITushareData>> {
-    return this.request({
-      data: {
-        api_name: 'hm_list',
-      },
-    });
+    return this.queryData('hm_list', {});
   }
 }

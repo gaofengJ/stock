@@ -40,6 +40,7 @@ import {
   shanghaiDate,
   latestSyncDate,
   eveningSlot,
+  nextSyncDates,
   permanentSyncError,
   referenceNeedsRefresh,
 } from './sync.utils';
@@ -214,6 +215,29 @@ export class DailyTaskService {
     }
   }
 
+  private async onlyRemovedPlaceholders(
+    manager: EntityManager,
+    date: string,
+    daily: DailyEntity[],
+  ) {
+    const previous = await manager.find(DailyEntity, {
+      where: { tradeDate: date },
+      select: ['tsCode', 'vol', 'open', 'close'],
+    });
+    const next = new Set(daily.map((r) => r.tsCode));
+    const removed = previous.filter((r) => !next.has(r.tsCode));
+    return (
+      removed.length > 0 &&
+      removed.every(
+        (r) =>
+          /^(1\d{5}\.SZ|5\d{5}\.SH)$/.test(r.tsCode) &&
+          Number(r.vol) === 0 &&
+          Number(r.open) === 0 &&
+          Number(r.close) === 0,
+      )
+    );
+  }
+
   private async importDay(
     manager: EntityManager,
     date: string,
@@ -281,7 +305,12 @@ export class DailyTaskService {
         : sourceDaily;
       const limits = await this.source.limits(date);
       const oldCount = await manager.countBy(DailyEntity, { tradeDate: date });
-      if (!daily.length || (oldCount > 0 && daily.length < oldCount * 0.8))
+      // 旧版日线曾混入基金零成交占位。数量锐减时另核对真实交易样本。
+      const reduced = oldCount > 0 && daily.length < oldCount * 0.8;
+      if (
+        !daily.length ||
+        (reduced && !(await this.onlyRemovedPlaceholders(manager, date, daily)))
+      )
         throw new Error('日线快照数量异常，保留原数据');
       await manager.transaction(async (tx) => {
         if (this.market) await this.market.invalidate(tx, date);
@@ -524,20 +553,16 @@ export class DailyTaskService {
         const protections = new Set(
           (await manager.find(SyncDayPolicyEntity)).map((r) => r.tradeDate),
         );
-        const success = new Set(
-          (
-            await manager.findBy(SyncRunEntity, {
-              task: 'market',
-              status: 'success',
-              tradeDate: Between(start, end),
-            })
-          ).map((r) => r.tradeDate),
+        const holes = new Set(
+          (await this.market!.pendingDates(manager, start, end)).map(
+            (d) => d.calDate,
+          ),
         );
+        const done = new Set(excludedDates);
         const pending = days.filter(
           (d) =>
             !protections.has(d.calDate) &&
-            !(excludedDates.includes(d.calDate) && success.has(d.calDate)) &&
-            (force || !success.has(d.calDate)),
+            (holes.has(d.calDate) || (force && !done.has(d.calDate))),
         );
         const latest = (
           await manager.find(TradeCalEntity, {
@@ -548,13 +573,20 @@ export class DailyTaskService {
         const priority =
           latest &&
           !protections.has(latest.calDate) &&
-          !(await this.market!.complete(manager, latest.calDate))
+          (holes.has(latest.calDate) ||
+            !(await this.market!.complete(manager, latest.calDate)))
             ? latest
             : undefined;
-        const selected = [
-          ...(priority ? [priority] : []),
-          ...pending.filter((r) => r.calDate !== priority?.calDate),
-        ].slice(0, 3);
+        const selected = await nextSyncDates(
+          manager,
+          [
+            ...(priority ? [priority.calDate] : []),
+            ...pending
+              .filter((r) => r.calDate !== priority?.calDate)
+              .map((r) => r.calDate),
+          ],
+          ['daily', 'market-index', 'market'],
+        );
         const completed: string[] = [];
         const failures: string[] = [];
         // eslint-disable-next-line no-restricted-syntax
@@ -563,12 +595,12 @@ export class DailyTaskService {
             // eslint-disable-next-line no-await-in-loop
             await this.ensureMarketDay(
               manager,
-              day.calDate,
-              force && day.calDate >= start && day.calDate <= end,
+              day,
+              force && day >= start && day <= end,
             );
-            completed.push(day.calDate);
+            completed.push(day);
           } catch (error) {
-            failures.push(`${day.calDate}: ${errorMessage(error)}`);
+            failures.push(`${day}: ${errorMessage(error)}`);
             if (permanentSyncError(error)) break;
           }
         }
@@ -667,24 +699,7 @@ export class DailyTaskService {
     await this.market!.indexes(manager, date, refresh);
     await this.market!.aggregate(manager, date);
     // 广度在独立任务采集；技术因子的网络延迟不会拖住核心行情批次。
-    if (this.breadth) {
-      try {
-        await this.breadth.enqueue(manager, date);
-      } catch (error) {
-        this.logger.warn(`均线广度 ${date}: ${errorMessage(error)}`);
-      }
-    }
-    try {
-      await this.sectors?.enqueue(manager, date);
-    } catch (error) {
-      this.logger.warn(`同花顺板块 ${date}: ${errorMessage(error)}`);
-    }
-    try {
-      await this.trends?.enqueue(manager, date);
-      await this.insights?.enqueue(manager, date);
-    } catch (e) {
-      this.logger.warn(`策略复权行情补齐排队失败: ${e.message}`);
-    }
+    await this.enqueueDerived(manager, date);
     const next = await manager.findOneBy(TradeCalEntity, {
       preTradeDate: date,
       isOpen: 1,
@@ -699,6 +714,25 @@ export class DailyTaskService {
       }))
     ) {
       await this.market!.aggregate(manager, next.calDate);
+    }
+  }
+
+  private async enqueueDerived(manager: EntityManager, date: string) {
+    // 独立派生任务排队失败不能中断核心行情或阻塞其他模块，下个时段再次检查。
+    const jobs = [
+      ['均线广度', this.breadth],
+      ['同花顺板块', this.sectors],
+      ['策略复权', this.trends],
+      ['复盘与人气', this.insights],
+    ] as const;
+    // eslint-disable-next-line no-restricted-syntax
+    for (const [name, job] of jobs) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        await job?.enqueue(manager, date);
+      } catch (error) {
+        this.logger.warn(`${name} ${date} 排队失败: ${errorMessage(error)}`);
+      }
     }
   }
 
@@ -717,11 +751,12 @@ export class DailyTaskService {
         });
         const last = days.find((d) => d.calDate <= cutoff);
         if (last) {
-          await this.market!.enqueueBackfill(manager, last.calDate);
-          await this.breadth?.enqueue(manager, last.calDate);
-          await this.sectors?.enqueue(manager, last.calDate);
-          await this.trends?.enqueue(manager, last.calDate);
-          await this.insights?.enqueue(manager, last.calDate);
+          try {
+            await this.market!.enqueueBackfill(manager, last.calDate);
+          } catch (error) {
+            this.logger.warn(`历史行情补齐排队失败: ${errorMessage(error)}`);
+          }
+          await this.enqueueDerived(manager, last.calDate);
         }
       },
       true,

@@ -923,6 +923,32 @@ mysqlDescribe('市场分析迁移、发布及持久化续跑', () => {
       runs: expect.anything(),
     });
   });
+  it('成功标记仍在时能识别并修复缺失指数、损坏汇总和缺失日线，完成后不重复抓取', async () => {
+    const date = dates[5];
+    await daily.marketBatch(dates[1], date);
+    await daily.marketBatch(dates[1], date);
+    expect(await market.pendingDates(db.manager, dates[1], date)).toEqual([]);
+    await db.manager.delete(IndexDailyEntity, {
+      tradeDate: date,
+      tsCode: '000001.SH',
+    });
+    await db.query(
+      "UPDATE t_processed_market_daily SET data=JSON_OBJECT() WHERE trade_date=? AND scope='all'",
+      [dates[2]],
+    );
+    await db.manager.delete(DailyEntity, { tradeDate: dates[3] });
+    expect(
+      (await market.pendingDates(db.manager, dates[1], date)).map(
+        (d) => d.calDate,
+      ),
+    ).toEqual([dates[2], dates[3], date]);
+    remote.queryData.mockClear();
+    const result = await daily.marketBatch(dates[1], date);
+    expect(result?.failures).toEqual([]);
+    expect(remote.queryData).toHaveBeenCalledTimes(1);
+    expect(await market.pendingDates(db.manager, dates[1], date)).toEqual([]);
+    expect((await daily.marketBatch(dates[1], date))?.completed).toEqual([]);
+  });
   it('指数部分失败不发布，重试只拉未完成指数，不重新下载原始行情', async () => {
     remote.queryData.mockImplementation((api, params) => {
       if (params.ts_code === '399006.SZ') throw new Error('ECONNRESET');

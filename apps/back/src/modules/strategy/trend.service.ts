@@ -21,7 +21,8 @@ import {
   normalizeDate,
   latestSyncDate,
   permanentSyncError,
-  shanghaiDate,
+  automaticSyncRetryBlocked,
+  nextSyncDates,
   sourceThrottleDelay,
 } from '@/modules/daily-task/sync.utils';
 import { BseMappingEntity } from '@/modules/analysis/market/market.entity';
@@ -496,9 +497,15 @@ export class TrendService {
       tradeDate: date,
     });
     if (
+      previousRun?.status === 'failed' &&
+      automaticSyncRetryBlocked(previousRun, date)
+    )
+      throw new Error(previousRun.error || '数据源权限或配额错误');
+    if (
       !refresh &&
       previousRun?.status === 'success' &&
-      (await manager.findOneBy(TrendFactorEntity, { tradeDate: date }))
+      (await manager.findOneBy(TrendFactorEntity, { tradeDate: date }))?.data
+        ?.length
     )
       return;
     const oldRun = await manager.findOne(SyncRunEntity, {
@@ -541,6 +548,11 @@ export class TrendService {
         ]),
       );
       const data = new Map<string, TrendFactor>();
+      if (
+        new Set(rows.map((r: Record<string, unknown>) => r.ts_code)).size !==
+        rows.length
+      )
+        throw new Error('复权行情原始代码重复');
       for (const row of rows) {
         if (
           row.trade_date !== date.replace(/-/g, '') ||
@@ -652,7 +664,8 @@ export class TrendService {
             );
             const tuple = listingDayFactor(date, date, quote, factors);
             if (tuple) data.set(quote.tsCode, tuple);
-          } catch {
+          } catch (error) {
+            if (permanentSyncError(error)) throw error;
             // Keep the old snapshot and the missing-factor error when evidence is unavailable.
           }
         }
@@ -705,19 +718,14 @@ export class TrendService {
       .subtract(8, 'month')
       .format('YYYY-MM-DD');
     const [hole] = await manager.query(
-      `SELECT c.cal_date FROM t_source_trade_cal c LEFT JOIN t_source_strategy_factor f ON f.trade_date=c.cal_date LEFT JOIN t_sync_day_policy p ON p.trade_date=c.cal_date LEFT JOIN t_sync_run r ON r.trade_date=c.cal_date AND r.task='strategy-factor' WHERE c.is_open=1 AND c.cal_date BETWEEN ? AND ? AND (f.id IS NULL OR r.status IS NULL OR r.status<>'success') AND p.trade_date IS NULL LIMIT 1`,
+      `SELECT c.cal_date FROM t_source_trade_cal c LEFT JOIN t_source_strategy_factor f ON f.trade_date=c.cal_date LEFT JOIN t_sync_day_policy p ON p.trade_date=c.cal_date LEFT JOIN t_sync_run r ON r.trade_date=c.cal_date AND r.task='strategy-factor' WHERE c.is_open=1 AND c.cal_date BETWEEN ? AND ? AND (f.id IS NULL OR r.status IS NULL OR r.status<>'success' OR JSON_TYPE(f.data)<>'ARRAY' OR JSON_LENGTH(f.data)=0) AND p.trade_date IS NULL LIMIT 1`,
       [start, end],
     );
     if (!hole) return;
     const [failed] = await manager.query(
-      "SELECT error,updated_at updatedAt FROM t_admin_job WHERE mode='technical' AND actor_id IS NULL AND status='failed' ORDER BY id DESC LIMIT 1",
+      "SELECT error,updated_at updatedAt,DATE_FORMAT(end_date,'%Y-%m-%d') endDate FROM t_admin_job WHERE mode='technical' AND actor_id IS NULL AND status='failed' ORDER BY id DESC LIMIT 1",
     );
-    if (
-      failed &&
-      permanentSyncError(failed.error || '') &&
-      shanghaiDate(failed.updatedAt) === shanghaiDate()
-    )
-      return;
+    if (automaticSyncRetryBlocked(failed, end)) return;
     await manager.query(
       "INSERT INTO t_admin_job(actor_id,actor_name,start_date,end_date,status,active_key,mode,stage) VALUES(NULL,'策略复权行情补齐',?,?,'queued','strategy-factor-history','technical','等待补齐策略复权行情') ON DUPLICATE KEY UPDATE end_date=GREATEST(end_date,VALUES(end_date))",
       [start, end],
@@ -731,17 +739,21 @@ export class TrendService {
     return this.writes.withLock(
       async (manager) => {
         const rows: { date: string }[] = await manager.query(
-          `SELECT DATE_FORMAT(c.cal_date,'%Y-%m-%d') date FROM t_source_trade_cal c LEFT JOIN t_source_strategy_factor f ON f.trade_date=c.cal_date LEFT JOIN t_sync_day_policy p ON p.trade_date=c.cal_date LEFT JOIN t_sync_run r ON r.trade_date=c.cal_date AND r.task='strategy-factor' WHERE c.is_open=1 AND c.cal_date BETWEEN ? AND ? AND (f.id IS NULL OR r.status IS NULL OR r.status<>'success') AND p.trade_date IS NULL ORDER BY c.cal_date DESC`,
+          `SELECT DATE_FORMAT(c.cal_date,'%Y-%m-%d') date FROM t_source_trade_cal c LEFT JOIN t_source_strategy_factor f ON f.trade_date=c.cal_date LEFT JOIN t_sync_day_policy p ON p.trade_date=c.cal_date LEFT JOIN t_sync_run r ON r.trade_date=c.cal_date AND r.task='strategy-factor' WHERE c.is_open=1 AND c.cal_date BETWEEN ? AND ? AND (f.id IS NULL OR r.status IS NULL OR r.status<>'success' OR JSON_TYPE(f.data)<>'ARRAY' OR JSON_LENGTH(f.data)=0) AND p.trade_date IS NULL ORDER BY c.cal_date DESC`,
           [start, end < latestSyncDate() ? end : latestSyncDate()],
         );
         const completed: string[] = [];
         const failures: string[] = [];
-        for (const row of rows.slice(0, 3)) {
+        for (const date of await nextSyncDates(
+          manager,
+          rows.map((r) => r.date),
+          ['strategy-factor'],
+        )) {
           try {
-            await this.syncDay(manager, row.date);
-            completed.push(row.date);
+            await this.syncDay(manager, date);
+            completed.push(date);
           } catch (e) {
-            failures.push(`${row.date}: ${e.message}`);
+            failures.push(`${date}: ${e.message}`);
             if (permanentSyncError(e)) break;
           }
         }

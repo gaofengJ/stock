@@ -1,15 +1,19 @@
 /* eslint-disable no-await-in-loop, no-restricted-syntax, no-continue -- 有依赖的同步步骤逐个完成，已完成数据跳过。 */
 import { Injectable, OnModuleInit } from '@nestjs/common';
-import { Between, DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
 import * as dayjs from 'dayjs';
 import { TushareService } from '@/shared/tushare/tushare.service';
-import { readSnapshot } from '@/modules/daily-task/sync-source.service';
+import {
+  readSnapshot,
+  validBar,
+} from '@/modules/daily-task/sync-source.service';
 import { SyncRunEntity } from '@/modules/daily-task/sync-run.entity';
 import { SyncWriteService } from '@/modules/daily-task/sync-write.service';
 import { DailyEntity } from '@/modules/source/daily/daily.entity';
 import { LimitEntity } from '@/modules/source/limit/limit.entity';
 import { TradeCalEntity } from '@/modules/source/trade-cal/trade-cal.entity';
 import {
+  automaticSyncRetryBlocked,
   permanentSyncError,
   shanghaiDate,
   SyncDependencyNotReadyError,
@@ -96,7 +100,19 @@ export class MarketSyncService implements OnModuleInit {
         oldCode: r.oCode,
         newCode: r.nCode,
       }));
-      if (new Set(normalized.map((r) => r.oldCode)).size !== normalized.length)
+      if (
+        normalized.some(
+          (r) =>
+            !/^\d{6}\.BJ$/.test(r.oldCode) ||
+            !/^\d{6}\.BJ$/.test(r.newCode) ||
+            r.oldCode === r.newCode,
+        )
+      )
+        throw new Error('北交所映射代码无效');
+      if (
+        new Set(normalized.map((r) => r.oldCode)).size !== normalized.length ||
+        new Set(normalized.map((r) => r.newCode)).size !== normalized.length
+      )
         throw new Error('北交所映射重复');
       await manager
         .createQueryBuilder()
@@ -115,7 +131,17 @@ export class MarketSyncService implements OnModuleInit {
         tradeDate: date,
       });
       for (const index of MARKET_INDEXES) {
-        if (!refresh && existing.some((r) => r.tsCode === index.code)) continue;
+        if (
+          !refresh &&
+          existing.some(
+            (r) =>
+              r.tsCode === index.code &&
+              r.data &&
+              validBar(r.data) &&
+              Number.isFinite(r.data.pctChg),
+          )
+        )
+          continue;
         const rows: Partial<IndexDailyEntity>[] = [];
         const initial = !(await manager.countBy(IndexDailyEntity, {
           tsCode: index.code,
@@ -159,7 +185,8 @@ export class MarketSyncService implements OnModuleInit {
           if (
             !dayjs(tradeDate).isValid() ||
             dayjs(tradeDate).format('YYYY-MM-DD') !== tradeDate ||
-            tradeDate > date
+            tradeDate > date ||
+            (initial ? r.tradeDate < params.start_date! : tradeDate !== date)
           )
             throw new Error('指数日期越界');
           const data = Object.fromEntries(
@@ -174,7 +201,10 @@ export class MarketSyncService implements OnModuleInit {
               'vol',
             ].map((key) => [key, Number(r[key])]),
           ) as IndexDailyEntity['data'];
-          if (Object.values(data).some((n) => !Number.isFinite(n)))
+          if (
+            !validBar(data) ||
+            Object.values(data).some((n) => !Number.isFinite(n))
+          )
             throw new Error('指数包含无效数值');
           rows.push({ tradeDate, tsCode: index.code, data });
         }
@@ -202,10 +232,14 @@ export class MarketSyncService implements OnModuleInit {
     });
     return (
       !!run &&
-      (await manager.countBy(MarketDailyEntity, { tradeDate: date })) ===
-        MARKET_SCOPES.length &&
-      (await manager.countBy(IndexDailyEntity, { tradeDate: date })) ===
-        MARKET_INDEXES.length
+      (await manager.countBy(MarketDailyEntity, {
+        tradeDate: date,
+        scope: In(MARKET_SCOPES),
+      })) === MARKET_SCOPES.length &&
+      (await manager.countBy(IndexDailyEntity, {
+        tradeDate: date,
+        tsCode: In(MARKET_INDEXES.map((r) => r.code)),
+      })) === MARKET_INDEXES.length
     );
   }
 
@@ -222,8 +256,10 @@ export class MarketSyncService implements OnModuleInit {
       )
         throw new Error('当日或前一交易日原始数据尚未完整');
       if (
-        (await manager.countBy(IndexDailyEntity, { tradeDate: date })) !==
-        MARKET_INDEXES.length
+        (await manager.countBy(IndexDailyEntity, {
+          tradeDate: date,
+          tsCode: In(MARKET_INDEXES.map((r) => r.code)),
+        })) !== MARKET_INDEXES.length
       )
         throw new Error('指数尚未完整');
       const daily = await manager.findBy(DailyEntity, { tradeDate: date });
@@ -297,18 +333,20 @@ export class MarketSyncService implements OnModuleInit {
 
   async enqueueBackfill(manager: EntityManager, end: string) {
     const start = dayjs(end).subtract(2, 'year').format('YYYY-MM-DD');
-    const existing = await manager.query(
-      "SELECT id,status FROM t_admin_job WHERE mode='missing' AND actor_id IS NULL AND start_date<=? AND end_date>=? AND status IN ('queued','running','success','pending','failed') ORDER BY id DESC LIMIT 1",
-      [start, end],
+    const [existing] = await manager.query(
+      "SELECT status,error,updated_at updatedAt,DATE_FORMAT(end_date,'%Y-%m-%d') endDate FROM t_admin_job WHERE mode='missing' AND actor_id IS NULL AND status IN ('queued','running','success','pending','failed') ORDER BY id DESC LIMIT 1",
     );
-    if (existing.length && existing[0].status !== 'success') return;
-    if (existing.length) {
-      const holes = await manager.query(
-        "SELECT c.cal_date FROM t_source_trade_cal c LEFT JOIN t_sync_run r ON r.trade_date=c.cal_date AND r.task='market' AND r.status='success' LEFT JOIN t_sync_day_policy p ON p.trade_date=c.cal_date WHERE c.is_open=1 AND c.cal_date BETWEEN ? AND ? AND r.id IS NULL AND p.trade_date IS NULL LIMIT 1",
-        [start, end],
-      );
-      if (!holes.length) return;
-    }
+    if (
+      existing?.status === 'failed' &&
+      automaticSyncRetryBlocked(existing, end)
+    )
+      return;
+    if (
+      existing?.endDate >= end &&
+      ['queued', 'running', 'pending'].includes(existing.status)
+    )
+      return;
+    if (!(await this.pendingDates(manager, start, end)).length) return;
     await manager.query(
       "INSERT INTO t_admin_job(actor_id,actor_name,start_date,end_date,status,active_key,mode,stage) VALUES (NULL,'系统补齐',?,?,'queued','market-two-years','missing','等待补齐最近两年') ON DUPLICATE KEY UPDATE end_date=GREATEST(end_date,VALUES(end_date))",
       [start, end],
@@ -316,19 +354,38 @@ export class MarketSyncService implements OnModuleInit {
   }
 
   async pendingDates(manager: EntityManager, start: string, end: string) {
-    const dates = await manager.find(TradeCalEntity, {
-      where: { calDate: Between(start, end), isOpen: 1 },
-      order: { calDate: 'ASC' },
-    });
-    const done = new Set(
-      (
-        await manager.findBy(SyncRunEntity, {
-          task: 'market',
-          status: 'success',
-          tradeDate: Between(start, end),
-        })
-      ).map((r) => r.tradeDate),
+    // 成功标记不能代替实际数据。检查各范围和指数的业务键，近期日线再核对实数。
+    // 旧日期只探测日线是否存在，避免每次分批都扫描数百万条记录。
+    return manager.query<{ calDate: string }[]>(
+      `SELECT DATE_FORMAT(c.cal_date,'%Y-%m-%d') calDate
+       FROM t_source_trade_cal c
+       LEFT JOIN t_sync_run r ON r.trade_date=c.cal_date AND r.task='market'
+       LEFT JOIN t_sync_run d ON d.trade_date=c.cal_date AND d.task='daily'
+       LEFT JOIN t_sync_day_policy p ON p.trade_date=c.cal_date
+       WHERE c.is_open=1 AND c.cal_date BETWEEN ? AND ? AND p.trade_date IS NULL AND (
+          r.id IS NULL OR r.status<>'success' OR d.id IS NULL OR d.status<>'success' OR d.daily_count=0
+          OR (SELECT COUNT(*) FROM t_processed_market_daily m WHERE m.trade_date=c.cal_date AND m.scope IN (?)
+              AND JSON_CONTAINS_PATH(m.data,'all','$.total','$.up','$.down','$.flat','$.amount'))<>?
+          OR (SELECT COUNT(*) FROM t_source_index_daily i WHERE i.trade_date=c.cal_date AND i.ts_code IN (?)
+              AND JSON_CONTAINS_PATH(i.data,'all','$.open','$.high','$.low','$.close','$.preClose','$.pctChg','$.vol','$.amount')
+              AND CAST(i.data->>'$.low' AS DECIMAL(20,6))>0
+              AND CAST(i.data->>'$.low' AS DECIMAL(20,6))<=LEAST(i.data->'$.open'+0,i.data->'$.close'+0)
+              AND CAST(i.data->>'$.high' AS DECIMAL(20,6))>=GREATEST(i.data->'$.open'+0,i.data->'$.close'+0))<>?
+          OR NOT EXISTS (SELECT 1 FROM t_processed_senti t WHERE t.trade_date=c.cal_date)
+          OR NOT EXISTS (SELECT 1 FROM t_source_daily t WHERE t.trade_date=c.cal_date)
+          OR (SELECT COUNT(*) FROM t_source_limit t WHERE t.trade_date=c.cal_date)<>d.limit_count
+          OR (c.cal_date>=DATE_SUB(?, INTERVAL 10 DAY) AND
+              (SELECT COUNT(*) FROM t_source_daily t WHERE t.trade_date=c.cal_date)<>d.daily_count)
+       ) ORDER BY c.cal_date`,
+      [
+        start,
+        end,
+        MARKET_SCOPES,
+        MARKET_SCOPES.length,
+        MARKET_INDEXES.map((i) => i.code),
+        MARKET_INDEXES.length,
+        end,
+      ],
     );
-    return dates.filter((r) => !done.has(r.calDate));
   }
 }
