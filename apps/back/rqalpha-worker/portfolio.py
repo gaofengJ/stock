@@ -134,7 +134,12 @@ class Book:
                     )
                 )
                 lot["original"] = lot["qty"]
-            elif valid(r) and r[4] and r[4] != self.marks[c]:
+                if not valid(r):
+                    lot["exReference"] = round(
+                        (lot.get("exReference", self.marks[c]) - 100 * action[0])
+                        / (1 + action[1])
+                    )
+            elif valid(r) and r[4] and r[4] != lot.pop("exReference", self.marks[c]):
                 # A second replay supplies verified ex-date terms. Never invent a dividend from the price gap.
                 self.missing.add((date, c))
             assert positions[c] == lot["qty"]
@@ -156,6 +161,16 @@ class Book:
     def close_day(self, positions, cash, submit):
         self.reconcile()
         if self.options["entry"] == "close":
+            if self.options.get("reuse"):
+                self.picks = [
+                    c
+                    for c in self.data["top"][self.i - 1]
+                    if c not in positions
+                    and not any(
+                        t["code"] == c and t["date"] == self.date and t["side"] == "S"
+                        for t in self.trades[-self.limit :]
+                    )
+                ][: max(0, self.limit - len(positions))]
             self.enter(cash, submit, 1)
         for c in sorted(positions):
             lot = self.active[c]

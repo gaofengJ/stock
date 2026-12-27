@@ -8,7 +8,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .panel import lines, CORRECTIONS
+from .panel import CORRECTIONS, lines
 
 
 def get(api, params, fields):
