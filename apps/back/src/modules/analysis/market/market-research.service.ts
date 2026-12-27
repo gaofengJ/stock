@@ -177,36 +177,38 @@ export class MarketResearchService {
           .slice(0, 4)
           .every((r) => ready.has(r.calDate)),
     );
-    const legacy = readyDates.length
-      ? this.cache.getOrCreate(key, async () => {
-          // Limit history queries to the trajectory universe. Daily all-market
-          // counts use necessary last-day conditions shared by every strategy.
-          let codes: string[];
-          if (q.code) codes = [q.code];
-          else if (count > 1) {
-            const events = await this.db.manager.find(LimitEntity, {
-              where: { tradeDate: In(dates), limit: In(['U', 'Z']) },
-              select: ['tsCode'],
-            });
-            codes = [...new Set(events.map((r) => r.tsCode))];
-          } else {
-            const eligible: { tsCode: string }[] = await this.db.query(
-              'SELECT ts_code tsCode FROM t_source_daily WHERE trade_date=? AND amount>50000 AND close*2>=high+low',
-              [q.date],
-            );
-            codes = eligible.map((r) => r.tsCode);
-          }
-          mapping.forEach((r) => {
-            if (codes.includes(r.oldCode) || codes.includes(r.newCode))
-              codes.push(r.oldCode, r.newCode);
-          });
-          return this.daily.strategyHistory(
-            calendar.map((r) => r.calDate).reverse(),
-            dates,
-            [...new Set(codes)],
-          );
-        })
-      : Promise.resolve([]);
+    const loadLegacy = async () => {
+      // Limit history queries to the trajectory universe. Daily all-market
+      // counts use necessary last-day conditions shared by every strategy.
+      let codes: string[];
+      if (q.code) codes = [q.code];
+      else if (count > 1) {
+        const events = await this.db.manager.find(LimitEntity, {
+          where: { tradeDate: In(dates), limit: In(['U', 'Z']) },
+          select: ['tsCode'],
+        });
+        codes = [...new Set(events.map((r) => r.tsCode))];
+      } else {
+        const eligible: { tsCode: string }[] = await this.db.query(
+          'SELECT ts_code tsCode FROM t_source_daily WHERE trade_date=? AND amount>50000 AND close*2>=high+low',
+          [q.date],
+        );
+        codes = eligible.map((r) => r.tsCode);
+      }
+      mapping.forEach((r) => {
+        if (codes.includes(r.oldCode) || codes.includes(r.newCode))
+          codes.push(r.oldCode, r.newCode);
+      });
+      return this.daily.strategyHistory(
+        calendar.map((r) => r.calDate).reverse(),
+        dates,
+        [...new Set(codes)],
+      );
+    };
+    // Snapshot publication must see identity repairs even if a user just read this date.
+    const readLegacy = () =>
+      strict ? loadLegacy() : this.cache.getOrCreate(key, loadLegacy);
+    const legacy = readyDates.length ? readLegacy() : Promise.resolve([]);
     const trendService = this.trends;
     const [results, trend] = await Promise.all([
       legacy,
