@@ -97,3 +97,40 @@ test('滚动区间按实际相邻收盘计算，基准缺失时不展示跑赢�
  assert.equal(rollingStats({daily,benchmark:[100,100]},2).outperform,null);
  assert.equal(rollingStats({daily},4),undefined);
 });
+
+const {attribution,drawdownPeriod}=load('attribution');
+test('盈亏归因按股票合并多次成交，费用和权息不重复计算，未分类行业单列',()=>{
+ const daily=[{date:'01',drawdown:0},{date:'02',drawdown:-2},{date:'03',drawdown:-1},{date:'04',drawdown:0},{date:'05',assets:1030,positions:{A:10,B:3},drawdown:-1}];
+ const base={daily,names:{A:'甲',B:'乙'},options:{capital:1000},
+ trades:[
+  {code:'A',date:'01',side:'B',fee:1,signal:'00'},
+  {code:'A',date:'02',side:'S',fee:1,pnl:25,signal:'00'},
+  {code:'A',date:'03',side:'B',fee:1,signal:'02'},
+  {code:'B',date:'04',side:'B',fee:1,signal:'03'},
+ ],
+ openPositions:{A:{marketValue:515,pnl:10},B:{marketValue:103,pnl:-5}},
+ industries:{A:{name:'银行',code:'881001.TI'},B:null}};
+ const {rows,top,averageDays}=attribution(base,'stock');
+ assert.equal(averageDays,2);
+ assert.equal(top.key,'A');
+ assert.equal(top.weight,50);
+ assert.equal(rows[0].realized,25);
+ assert.equal(rows[0].net,35);
+ assert.equal(rows[0].fee,3);
+ assert.equal(rows[0].signal,'02');
+ assert.equal(rows[1].contribution,-0.5);
+ assert.equal(attribution(base,'industry').rows[1].name,'未分类');
+ assert.equal(attribution({...base,openPositions:undefined},'stock').rows[0].net,null);
+ assert.deepEqual(drawdownPeriod(daily),{current:1,longest:2});
+});
+test('行业合计按金额和期末市值汇总，持仓未平不计算持有日数',()=>{
+ const industry={name:'银行',code:'881001.TI'};
+ const report={daily:[{date:'01',assets:1000,positions:{A:1,B:2}}],names:{},options:{capital:1000},
+  trades:['A','B'].map(code=>({code,side:'B',date:'01',fee:2})),
+  openPositions:{A:{marketValue:200,pnl:3},B:{marketValue:300,pnl:-3}},industries:{A:industry,B:industry}};
+ const {rows,averageDays}=attribution(report,'industry');
+ assert.equal(averageDays,null);
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].weight,50);
+ assert.equal(rows[0].net,0);
+});
