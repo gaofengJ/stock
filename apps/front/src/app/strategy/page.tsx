@@ -163,6 +163,9 @@ function StrategyPage() {
   useEffect(() => {
     if (params.get('view') === 'popularity' && date && allowedPath(user, '/analysis/senti')) window.location.replace(`/analysis/senti/?date=${date}&scope=all&view=popularity${linkedCode ? `&code=${linkedCode}` : ''}#popularity`);
   }, [params, date, user, linkedCode]);
+  const researchHref = `/strategy/research/?id=${strategy}${profile ? '-optimized' : ''}`;
+  const defaultRule = profile || ((!hasTurnoverFilter || minTurnoverRateF === 5)
+    && (!isTrendStrategy(strategy) || optionKey === JSON.stringify(trendDefaults)));
   const columns = [
     ...(profile ? [{
       title: '优先序', key: 'signalRank', width: 78, fixed: 'left' as const, dataIndex: 'signalRank',
@@ -170,7 +173,7 @@ function StrategyPage() {
     ...strategyColumns.slice(0, 1).map((column) => ({
       ...column,
       fixed: 'left' as const,
-      render: (_: unknown, row: any) => <StockIdentity code={row.tsCode} name={row.name} date={date} onChart={(rows) => openStock(row, rows.length ? rows : undefined)} />,
+      render: (_: unknown, row: any) => <StockIdentity code={row.tsCode} name={row.name} date={date} researchHref={defaultRule ? `${researchHref}&date=${date}&code=${row.tsCode}` : undefined} onChart={(rows) => openStock(row, rows.length ? rows : undefined)} />,
     })),
     {
       title: <Tooltip title="所选交易日之前已披露的最近三个财报期扣非盈亏及最新业绩预告，悬停查看金额">近期业绩</Tooltip>, key: 'profit', width: 260, render: (_: any, row: any) => <CandidateProfit row={financials.rows.get(row.tsCode)} error={financials.error} stopped={financials.stopped} retry={financials.retry} />,
@@ -239,6 +242,7 @@ function StrategyPage() {
         {needsCandidates && <CandidateEnvironment date={date} />}
         <div className="strategy-view-toolbar">
           <Tabs activeKey={view} onChange={(key) => updateQuery({ view: key })} items={[{ key: 'candidates', label: '候选列表' }, { key: 'comparison', label: '横向比较' }, { key: 'performance', label: '策略回测' }]} />
+          <Link href={researchHref}>策略研究</Link>
           {allowedPath(user, '/analysis/senti') && <Link href={`/analysis/senti/?date=${date}&scope=all&view=popularity#popularity`}>全市场人气榜</Link>}
         </div>
         {(view === 'candidates' || view === 'comparison') && (

@@ -239,7 +239,12 @@ export class InsightService {
         // Re-evaluate just the default rules after an identity refresh. The
         // relative-strength history and its source revision are unchanged.
         await manager.update(StockInsightEntity, previous.id, {
-          signals: await this.dailySignals(date),
+          signals: {
+            ...(await this.dailySignals(date)),
+            ...(previous?.signals?.research && {
+              research: previous.signals.research,
+            }),
+          },
           updatedAt: () => 'CURRENT_TIMESTAMP(6)',
         });
         return;
@@ -344,7 +349,12 @@ export class InsightService {
         revision,
         data: rows,
         summary,
-        signals: await this.dailySignals(date),
+        signals: {
+          ...(await this.dailySignals(date)),
+          ...(previous?.signals?.research && {
+            research: previous.signals.research,
+          }),
+        },
       });
     });
   }

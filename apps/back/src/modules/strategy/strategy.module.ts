@@ -6,6 +6,7 @@ import { EngineService } from './backtest/engine.service';
 import { WorkbenchModule } from '../basic/workbench/workbench.module';
 import { CandidateFinancialService } from './candidate-financial.service';
 import { CandidateRiskService } from './candidate-risk.service';
+import { ResearchService } from './research.service';
 import { StrategyController } from './strategy.controller';
 import { OptimizedStrategyService } from './optimized.service';
 import { StrategyService } from './strategy.service';
@@ -25,6 +26,7 @@ const services = [
   controllers: [StrategyController],
   providers: [
     ...services,
+    ResearchService,
     OptimizedStrategyService,
     BacktestService,
     BacktestDataService,

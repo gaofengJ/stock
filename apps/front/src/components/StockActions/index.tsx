@@ -7,7 +7,7 @@ import {
 } from 'react';
 import { Button, Popover, Tooltip } from 'antd';
 import {
-  CaretDownOutlined, CopyOutlined, EyeOutlined, FileTextOutlined, PlusOutlined,
+  ExperimentOutlined, CaretDownOutlined, CopyOutlined, EyeOutlined, FileTextOutlined, PlusOutlined,
 } from '@ant-design/icons';
 import Link from 'next/link';
 import { InteractionButton } from '@/components/Interaction';
@@ -24,13 +24,14 @@ import './stock-actions.css';
 interface Props {
   code: string; name?: string; date?: string; label?: React.ReactNode;
   className?: string;
+  researchHref?: string;
   showIndicator?: boolean; showCollect?: boolean;
   navigation?: readonly unknown[];
   onChart?: (rows: any[]) => void; onDetails?: () => void; chartOpen?: boolean;
 }
 /** Explicit actions keep stock navigation separate from page-specific selection. */
 export default function StockActions({
-  code, name, date, label = '股票操作', onChart, onDetails, chartOpen = false, navigation, className = '', showIndicator = true, showCollect = true,
+  code, name, date, label = '股票操作', onChart, onDetails, researchHref, chartOpen = false, navigation, className = '', showIndicator = true, showCollect = true,
 }: Props) {
   const { user } = useAccount();
   const actions = useStockActions();
@@ -77,6 +78,12 @@ export default function StockActions({
               <Button className="stock-action-item" type="text" icon={<EyeOutlined />} aria-label="预览K线" disabled={!canChart || chartOpen} onKeyDown={closeOnEscape} onClick={() => { setOpen(false); const rows = navigation || listRows(); if (onChart) onChart([...rows]); else actions.openChart({ code, name, date }, rows); }}>预览K线</Button>
             </span>
           </Tooltip>
+          {researchHref && (
+            <Link className="stock-action-item" href={researchHref} onKeyDown={closeOnEscape} onClick={() => setOpen(false)}>
+              <ExperimentOutlined />
+              <span>入选依据</span>
+            </Link>
+          )}
           {showCollect && (
           <CollectButton
             label="收录股票线索"
