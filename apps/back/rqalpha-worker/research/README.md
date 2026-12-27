@@ -1,0 +1,25 @@
+# 离线策略研究
+
+在独立研究机使用后端同一套 Python 依赖，工作目录为 rqalpha-worker。在线 API 不接收脚本。所有输入、完整逐股结果和认证资料留在私有目录，网页只使用汇总结论。
+
+## 准备一批数据
+
+每个截止日建立独立目录。通过项目已有的环境变量配置只读数据库连接。用二进制管道保存 gzip 输出，Windows 旧版 PowerShell 请用 Python subprocess 的 stdout 文件参数。以下以 2026 年的单年核验为例。
+
+```sh
+node research/export.cjs metadata 2026-12-25 > "$DATA/metadata.gz"
+node research/export.cjs 2026-01-01 2026-12-25 > "$DATA/2026.gz"
+python -m research.supplement "$DATA" 2026-01-01
+python -B -m research "$DATA" "$RESULT" --build 2026 --days 117 --warmup 121
+```
+
+按交易年分区，全年可拆为按日序排列的 gzip 流再二进制拼接。补数程序仅请求已有 Tushare 权限内的指数、名称、权息及缺失复权快照，使用运行环境的 TUSHARE_CONF_TOKEN。对长窗口从预热期所在年份第一天开始准备，--build 后列出全部年份。分区生成后只读，补数或源版本变动时使用新的数据目录。若已有冻结分区，省略 --build。使用 --days 250 或 500 运行不同周期并指向不同的输出目录。
+
+## 核验
+
+- manifest.json 记录日期、完整参数组、数据与规则版本。同一目录重跑仅执行未完成版本。不能跨批次复用。
+- coverage.json 列出逐日股票身份、复权、限价和缺失。differences.json 双向核对原版九规则历史名单。未归因差异和影响交易的缺失必须先处理，不能把未知状态解释成符合条件。
+- signals.json 是完整排序名单，unfiltered.json 保留三个优化版本在市场择时前的信号。9 个原版已使用统一成交额排序和 5 日持有，另生成 3 个优化版的 uniform 对照。
+- 每个版本的 JSON 含候选前五、未成交、成交和每日资金。资金回放复用网站 RQAlpha 适配器。errors.json 单列未解决的权息或账户问题，部分成功时返回非零退出码。股价基准断点不可擅自按差价分红。
+- 复权用于趋势，原始价用于形态和成交。行业分类、按需财务与减持信息不参与默认规则。缺少历史时点数据时不使用今天的资料回填。
+- 在 rqalpha-worker 运行 `python -B -m unittest discover`。预热期至少 121 个交易日，信号日收盘后形成名单，次日才允许下单。
