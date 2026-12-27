@@ -4,6 +4,7 @@ import {
   ArrayMinSize,
   ArrayUnique,
   IsArray,
+  IsIn,
   IsDateString,
   IsNumber,
   IsOptional,
@@ -17,6 +18,9 @@ import {
 
 export class ReviewDateDto {
   @IsDateString({ strict: true }) @Matches(/^\d{4}-\d{2}-\d{2}$/) date: string;
+}
+export class ReviewReportDto extends ReviewDateDto {
+  @IsOptional() @IsIn(['compact']) view?: 'compact';
 }
 export class HoldingDto {
   @Matches(/^\d{6}\.(SH|SZ|BJ)$/) code: string;

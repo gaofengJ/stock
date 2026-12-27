@@ -293,6 +293,64 @@ export class StrategyService {
       : rows.map(withoutSectorClassification);
   }
 
+  // The desk needs signal membership and closing quotes only. Detailed reports
+  // still calculate the full evidence. Only a complete, current publication qualifies.
+  async publishedReview(date: string, keys: string[]) {
+    if (!this.insights || !this.reads) return undefined;
+    const hits = await this.insights.standardSignals(date, keys);
+    if (!hits) return undefined;
+    const quotes = await this.reads.reviewQuotes(
+      date,
+      hits.map((hit) => hit.code),
+    );
+    if (!quotes || hits.some((hit) => !quotes.has(hit.code))) return undefined;
+    if (
+      JSON.stringify(hits) !==
+      JSON.stringify(await this.insights.standardSignals(date, keys))
+    )
+      return undefined;
+    return new Map(
+      keys.map((key) => [
+        key,
+        hits
+          .filter((hit) => hit.keys.includes(key))
+          .map((hit) => quotes.get(hit.code)!),
+      ]),
+    );
+  }
+
+  // Review uses default parameters for all trend rules. Read the overlapping
+  // factor windows once, while retaining each rule's own evidence and coverage.
+  async reviewTrends(date: string) {
+    const { trends } = this;
+    if (!trends) return new Map<string, DailyEntity[]>();
+    const load = async () => {
+      const prefilter = () =>
+        this.insights?.standardCandidates(date, TREND_KEYS, TREND_DEFAULTS);
+      const codes = await prefilter();
+      const evaluate = async (universe?: string[]) =>
+        (
+          await trends.history(
+            [date],
+            TREND_KEYS,
+            TREND_DEFAULTS,
+            universe,
+            true,
+          )
+        ).items;
+      const items = await evaluate(codes);
+      if (codes && JSON.stringify(codes) !== JSON.stringify(await prefilter()))
+        return evaluate();
+      return items;
+    };
+    const groups = this.cache
+      ? await this.cache.read(date, { reviewTrends: TREND_KEYS }, load)
+      : await load();
+    return new Map<string, DailyEntity[]>(
+      groups.map(({ key, rows }) => [key, rows]),
+    );
+  }
+
   async labels(date: string, codes: string[]) {
     const rows = codes.map((tsCode) => ({ tsCode }) as DailyEntity);
     return this.sectors

@@ -3,6 +3,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { StrategyCacheService } from '@/modules/strategy/strategy-cache.service';
 import { StrategyService } from '@/modules/strategy/strategy.service';
+import { TREND_KEYS, TrendKey } from '@/modules/strategy/trend-rules';
 import { TrendService } from '@/modules/strategy/trend.service';
 import { WorkbenchService } from '@/modules/basic/workbench/workbench.service';
 import { observedRisk } from '@/modules/basic/workbench/risk-rules';
@@ -34,13 +35,24 @@ export class ReviewService {
       );
   }
 
-  async report(date: string) {
-    return this.cache.withRevisionSnapshot(() => this.buildReport(date));
+  async report(date: string, view?: 'compact') {
+    return this.cache.withRevisionSnapshot(() => this.buildReport(date, view));
   }
 
-  private async buildReport(date: string) {
-    await this.validateDate(date);
+  private async candidates(date: string, compact: boolean) {
     const tabs = await this.strategies.navList();
+    const published = compact
+      ? await this.strategies.publishedReview(
+          date,
+          tabs.map((tab) => tab.key),
+        )
+      : undefined;
+    // A missing long window must not hide strategies with shorter histories.
+    const grouped = published
+      ? undefined
+      : this.strategies
+          .reviewTrends(date)
+          .catch(() => new Map<string, never[]>());
     const merged = new Map<string, any>();
     const coverage: {
       key: string;
@@ -52,13 +64,18 @@ export class ReviewService {
     for (let i = 0; i < tabs.length; i += 2) {
       const batch = tabs.slice(i, i + 2);
       const results = await Promise.allSettled(
-        batch.map((tab) =>
-          this.strategies.list({
+        batch.map(async (tab) => {
+          if (published) return published.get(tab.key)!;
+          if (grouped && TREND_KEYS.includes(tab.key as TrendKey)) {
+            const rows = (await grouped).get(tab.key);
+            if (rows) return rows;
+          }
+          return this.strategies.list({
             date,
             strategyType: tab.key,
             includeLabels: false,
-          }),
-        ),
+          });
+        }),
       );
       results.forEach((result, index) => {
         const tab = batch[index];
@@ -75,13 +92,34 @@ export class ReviewService {
         });
       });
     }
-    const [risk, labels] = await Promise.all([
+    return { merged, coverage };
+  }
+
+  private async buildReport(date: string, view?: 'compact') {
+    await this.validateDate(date);
+    const [{ merged, coverage }, risk] = await Promise.all([
+      this.candidates(date, view === 'compact'),
       this.workbench.risk({ date, riskScope: 'review' }),
-      this.strategies.labels(date, [...merged.keys()]),
     ]);
+    const labels =
+      view === 'compact'
+        ? []
+        : await this.strategies.labels(date, [...merged.keys()]);
     const byCode = new Map(labels.map((row) => [row.tsCode, row]));
     const items = [...merged.values()]
-      .map((row) => ({ ...row, ...byCode.get(row.tsCode) }))
+      .map((row) =>
+        view === 'compact'
+          ? {
+              tsCode: row.tsCode,
+              name: row.name,
+              tradeDate: row.tradeDate,
+              close: row.close,
+              totalMv: row.totalMv,
+              circMv: row.circMv,
+              strategies: row.strategies,
+            }
+          : { ...row, ...byCode.get(row.tsCode) },
+      )
       .map((row) => ({
         ...row,
         capState: capStatus(row.totalMv),

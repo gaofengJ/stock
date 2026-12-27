@@ -29,7 +29,10 @@ interface StoredObservations {
   legacyEvidence?: string;
 }
 interface CandidateReports {
-  report(date: string): Promise<{
+  report(
+    date: string,
+    view?: 'compact',
+  ): Promise<{
     items: { tsCode: string; capState: string; risk: { state: string } }[];
   }>;
 }
@@ -230,7 +233,7 @@ export class NotebookService {
     const additions = selected.filter((pick) => !existing.has(pick.tsCode));
     if (!additions.length) return;
     // Fetch market data before taking the write lock. The transaction rechecks the revision.
-    const { items } = await this.reviews.report(dto.date);
+    const { items } = await this.reviews.report(dto.date, 'compact');
     const eligible = new Set(
       items
         .filter(

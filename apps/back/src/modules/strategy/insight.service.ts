@@ -842,11 +842,16 @@ export class InsightService {
   }
 
   /** A published standard signal is only a prefilter; trend evidence is still evaluated. */
-  async standardCandidates(date: string, strategy: string, options: object) {
+  async standardCandidates(
+    date: string,
+    strategy: string | readonly string[],
+    options: object,
+  ) {
+    const keys = typeof strategy === 'string' ? [strategy] : strategy;
     // Standard >5% hits remain a superset for stricter filters. Lower thresholds
     // must evaluate all stocks rather than drop hits outside the standard list.
     if (
-      strategy === 'volumeBreakout' &&
+      keys.includes('volumeBreakout') &&
       ((options as any).minTurnoverRateF ?? 5) < 5
     )
       return undefined;
@@ -856,6 +861,13 @@ export class InsightService {
       )
     )
       return undefined;
+    const hits = await this.standardSignals(date, keys);
+    return hits
+      ?.filter((hit) => keys.some((key) => hit.keys.includes(key)))
+      .map((hit) => hit.code);
+  }
+
+  async standardSignals(date: string, keys: readonly string[]) {
     const row = await this.db.manager.findOne(StockInsightEntity, {
       where: { tradeDate: date },
       select: ['updatedAt', 'revision', 'signals'],
@@ -863,7 +875,7 @@ export class InsightService {
     if (
       !row ||
       row.signals.version !== INSIGHT_VERSION ||
-      !row.signals.ready.includes(strategy) ||
+      !keys.every((key) => row.signals.ready.includes(key)) ||
       !Object.entries(TREND_DEFAULTS).every(
         ([key, value]) => (row.signals.parameters as any)[key] === value,
       )
@@ -878,8 +890,6 @@ export class InsightService {
       [row.updatedAt, row.updatedAt],
     );
     if (changed.length) return undefined;
-    return row.signals.items
-      .filter((hit) => hit.keys.includes(strategy))
-      .map((hit) => hit.code);
+    return row.signals.items;
   }
 }

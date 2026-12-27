@@ -58,6 +58,27 @@ export class StrategyReadService {
     });
   }
 
+  async reviewQuotes(date: string, codes: string[]) {
+    const result = new Map<string, DailyEntity>();
+    if (!codes.length) return result;
+    const identity = await this.identity.load([date], codes);
+    const quotes: DailyEntity[] = await this.db.query(
+      "SELECT ts_code tsCode,DATE_FORMAT(trade_date,'%Y-%m-%d') tradeDate,close,total_mv totalMv,circ_mv circMv FROM t_source_daily WHERE trade_date=? AND ts_code IN (?)",
+      [date, identity.expand(codes)],
+    );
+    for (let i = 0; i < quotes.length; i += 1) {
+      const row = quotes[i];
+      const tsCode = identity.canonical(row.tsCode);
+      const name = identity.name(tsCode, date);
+      if (!name || result.has(tsCode)) return undefined;
+      result.set(
+        tsCode,
+        Object.assign(new DailyEntity(), row, { tsCode, name }),
+      );
+    }
+    return result;
+  }
+
   async sequence(
     dates: string[],
     bullish: boolean,

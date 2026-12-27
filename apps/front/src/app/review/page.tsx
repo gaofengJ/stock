@@ -96,7 +96,7 @@ function Report({
     const abort = new AbortController(); let active = true;
     setLoading(true); setError('');
     request.get('/review/report', {
-      params: { date }, timeout: 190000, signal: abort.signal, autoShowError: false,
+      params: { date, view: 'compact' }, timeout: 190000, signal: abort.signal, autoShowError: false,
     })
       .then((r) => { if (active) setData(r.data); })
       .catch((e) => { if (active) setError(errorMessage(e, '候选加载失败，请重试')); })
