@@ -42,7 +42,7 @@ export default function IndexComparisonChart({ indexes, dates }: { indexes: Mark
     >
       <div className="market-environment-caption">
         {hasSizes && group === 'size' ? '沪深300 / 中证500 / 中证1000，对照不同市值层级表现' : '所选市场范围的参考指数'}
-        {comparison.baseline && <span>{`区间 ${comparison.dates[0]} → ${comparison.end} · 基准收盘 ${comparison.baseline}`}</span>}
+        {comparison.baseline && <span>{`区间 ${comparison.dates[0]} → ${comparison.end}，基准收盘 ${comparison.baseline}`}</span>}
       </div>
       <Row gutter={[24, 16]} align="middle">
         <Col xs={24} xl={14}>

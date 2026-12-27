@@ -85,7 +85,7 @@ export default function MarketBreadthChart({ range }: { range: string }) {
               <span>{measure ? `均线不足 ${measure.insufficient} 只，数据缺失 ${measure.missing} 只` : '当日广度待更新'}</span>
             </div>
           </div>
-          {!!rows.length && <div className="market-environment-caption">{`区间 ${rows[0].date} → ${rows.at(-1)!.date} · 均值按区间内有效交易日计算`}</div>}
+          {!!rows.length && <div className="market-environment-caption">{`区间 ${rows[0].date} → ${rows.at(-1)!.date}，均值按区间内有效交易日计算`}</div>}
           {!anyData ? (
             <div className="market-environment-empty"><Empty description={data?.stage?.status === 'failed' ? '均线数据暂不可用，请查看同步任务' : '均线广度正在补齐'} /></div>
           ) : (

@@ -61,7 +61,7 @@
   .review-desk .review-filters .ant-select, .review-desk .review-filters .ant-input-affix-wrapper { width: 100%; }
 }
 @media (max-width: 480px) {
-  .review-page .notebook-toolbar-actions { width: 100%; justify-content: space-between; gap: 4px !important; }
+  .review-page .notebook-toolbar-actions { width: 100%; justify-content: flex-start; gap: 8px !important; }
   .review-page .notebook-toolbar-actions button { padding-inline: 10px; }
   .desk-metrics strong { font-size: 16px; }
   .desk-metrics { gap: 4px; }

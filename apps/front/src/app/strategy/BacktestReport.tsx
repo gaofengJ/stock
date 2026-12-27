@@ -7,7 +7,13 @@ import {
 import CChart from '@/components/CChart';
 import { changeClass, numberText } from '@/utils/format';
 
-export interface ChartStock { tsCode: string; name: string; date: string }
+import {
+  chartSequence, parameterChanges, parameterText, tradingStats,
+} from './backtest-analysis';
+import { readStrategyOptions } from './strategy-state';
+import type { TrendOptions } from './strategy-options';
+
+export interface ChartStock { tsCode: string; name: string; date: string; strategy: string; options: TrendOptions }
 interface Trade {
   date: string; code: string; side: string; signal: string; quantity: number;
   price: number; fee: number; pnl: number | null; reason: string;
@@ -16,7 +22,7 @@ interface Day { date: string; assets: number; cash: number; positions: Record<st
 interface Event { date: string; code: string; cash?: number; shares?: number; reason?: string; side?: string }
 export interface BacktestResult {
   engine: string;
-  options: { capital: number; strategyType: string; variant?: 'original' | 'optimized'; holding: number };
+  options: { capital: number; strategyType: string; variant?: 'original' | 'optimized'; holding: number; minTurnoverRateF?: number } & Record<string, unknown>;
   summary: { assets: number; totalReturn: number; drawdown: number; closed: number; winRate: number | null; fees: number };
   daily: Day[];
   benchmark: number[] | null;
@@ -109,6 +115,73 @@ const parameterLabels: Record<string, string> = {
   expandingVolume: '放量',
   aboveMa5: '站上五日线',
 };
+
+export function ExperimentComparison({ saved, current }: { saved: BacktestResult; current: BacktestResult }) {
+  const changed = parameterChanges(saved.options, current.options);
+  const mismatch = [
+    saved.daily.length !== current.daily.length || saved.daily.some((day, i) => day.date !== current.daily[i].date) ? '交易日' : '',
+    saved.dataVersion !== current.dataVersion ? '行情批次' : '',
+    saved.rulesVersion !== current.rulesVersion ? '规则版本' : '',
+  ].filter(Boolean);
+  const fields = [
+    ['totalReturn', '累计收益', '个百分点'], ['drawdown', '最大回撤', '个百分点'],
+    ['winRate', '平仓胜率', '个百分点'], ['closed', '已平仓笔数', '笔'], ['fees', '费用含滑点', '元'],
+  ] as const;
+  return (
+    <div className="bt-compare">
+      {!!mismatch.length && <Alert type="warning" showIcon message={`${mismatch.join('、')}不同，结果仅供分列查看。`} />}
+      <table>
+        <caption>回测对比</caption>
+        <thead>
+          <tr>
+            <th>指标</th>
+            <th>存档</th>
+            <th>当前</th>
+            {!mismatch.length && <th>当前减存档</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {fields.map(([key, label, unit]) => {
+            const a = saved.summary[key]; const b = current.summary[key];
+            const digits = key === 'closed' ? 0 : 2;
+            const show = (v: number | null) => (v == null ? '—' : `${numberText(v, digits)}${unit === '个百分点' ? '%' : unit}`);
+            return (
+              <tr key={key}>
+                <th scope="row">{label}</th>
+                <td>{show(a)}</td>
+                <td>{show(b)}</td>
+                {!mismatch.length && <td>{a == null || b == null ? '—' : `${numberText(b - a, digits, true)} ${unit}`}</td>}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {changed.length ? (
+        <details>
+          <summary>{`参数差异（${changed.length} 项）`}</summary>
+          <table>
+            <thead>
+              <tr>
+                <th>参数</th>
+                <th>存档</th>
+                <th>当前</th>
+              </tr>
+            </thead>
+            <tbody>
+              {changed.map((key) => (
+                <tr key={key}>
+                  <th scope="row">{parameterLabels[key] || key}</th>
+                  <td>{parameterText(key, saved.options[key])}</td>
+                  <td>{parameterText(key, current.options[key])}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      ) : <span>参数一致</span>}
+    </div>
+  );
+}
 
 function SignalDetails({ result }: { result: BacktestResult }) {
   const [reason, setReason] = useState('');
@@ -204,20 +277,32 @@ export default function BacktestReport({ result, onStock }: {
       series: lines,
     };
   }, [mode, daily, options.capital, benchmark]);
-  const stock = (r: Trade) => ({ tsCode: r.code, name: names[r.code], date: r.signal });
+  const chartOptions = {
+    ...readStrategyOptions({ get: (key) => (options[key] == null ? null : String(options[key])) }),
+    minTurnoverRateF: options.minTurnoverRateF,
+    variant: options.variant,
+  };
+  const stock = (r: Trade) => ({
+    tsCode: r.code, name: names[r.code], date: r.signal, strategy: options.strategyType, options: chartOptions,
+  });
+  const stats = tradingStats(result);
   const rows = trades.slice().reverse();
   const notes = events(result);
   const metrics = [
     ['累计收益', percent(summary.totalReturn), changeClass(summary.totalReturn)],
     ['同期上证综指', percent(reference), changeClass(reference)],
+    ['超额收益（百分点）', reference == null ? '—' : numberText(summary.totalReturn - reference, 2, true)],
+    ['平均收盘仓位', percent(stats.exposure)],
     ['最大回撤', percent(summary.drawdown)], ['已平仓胜率', percent(summary.winRate)],
+    ['盈利因子', numberText(stats.profitFactor)], ['最多连续亏损（笔）', summary.closed ? String(stats.maxStreak) : '—'],
     ['期末资产（元）', money(last.assets)], ['费用含滑点（元）', money(summary.fees)],
     ['已平仓笔数', String(summary.closed)], ['期末持股数', String(Object.keys(last.positions).length)],
   ];
   return (
     <div className="bt-report">
       <div className="bt-details">
-        <strong>{`${daily[0].date} 至 ${last.date}`}</strong>
+        <strong>{parameterText('strategyType', options.strategyType)}</strong>
+        <span>{`${daily[0].date} 至 ${last.date}`}</span>
         <span>{`${daily.length} 个交易日`}</span>
         <span>{`${signalCount.toLocaleString()} 个选股信号`}</span>
         {options.variant === 'optimized' && <span>{`${options.strategyType === 'volumeBreakout' ? '优化版 B' : '优化版'}，计划持有${options.holding}日`}</span>}
@@ -235,13 +320,14 @@ export default function BacktestReport({ result, onStock }: {
         ))}
       </div>
       <details className="bt-parameters">
-        <summary>实验参数和行情批次</summary>
+        <summary>指标口径、实验参数和行情批次</summary>
+        <p>超额收益为策略与同期上证综指的收益率之差。平均仓位按各交易日收盘持仓市值占总资产的比重计算，含空仓日。盈利因子为平仓总盈利除以总亏损绝对值，无亏损时不计算。连续亏损按平仓顺序统计。</p>
         <div className="bt-details">
           {Object.entries(options).map(([key, value]) => (
             <span key={key}>
               {parameterLabels[key] || key}
               {' '}
-              {String(value)}
+              {parameterText(key, value)}
             </span>
           ))}
         </div>
@@ -276,7 +362,7 @@ export default function BacktestReport({ result, onStock }: {
               title: '股票',
               width: 172,
               fixed: 'left',
-              render: (_, r) => <Button className="bt-stock" type="link" title="查看信号日 K 线" onClick={() => onStock(stock(r), rows.map(stock))}>{`${names[r.code]} ${r.code}`}</Button>,
+              render: (_, r) => <Button className="bt-stock" type="link" title="查看信号日 K 线" onClick={() => onStock(stock(r), chartSequence(rows.map(stock)))}>{`${names[r.code]} ${r.code}`}</Button>,
             },
             { title: '成交日', dataIndex: 'date', width: 110 },
             {

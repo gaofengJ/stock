@@ -292,7 +292,15 @@ function StrategyPage() {
           />
         )}
         <StockChart navigation={chartList} onNavigate={setSelectedStock} stock={selectedStock} date={date} strategy={strategy} options={{ ...chartOptions, ...(hasTurnoverFilter ? { minTurnoverRateF } : {}) }} onClose={() => setSelectedStock(null)} />
-        <StockChart navigation={chartList} onNavigate={setObservation} stock={observation} date={observation?.date || date} strategy={strategy} options={{ ...chartOptions, ...(hasTurnoverFilter ? { minTurnoverRateF } : {}) }} onClose={() => setObservation(null)} />
+        <StockChart
+          navigation={chartList}
+          onNavigate={setObservation}
+          stock={observation}
+          date={observation?.date || date}
+          strategy={observation?.strategy || strategy}
+          options={observation?.options || chartOptions}
+          onClose={() => setObservation(null)}
+        />
       </div>
     </Layout>
   );

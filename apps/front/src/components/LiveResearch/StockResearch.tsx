@@ -63,8 +63,7 @@ function StockPanel({ code, date, section }: { code: string; date: string; secti
           <p className="live-research-note">
             本期
             {dateText(snapshot?.period)}
-            {' '}
-            · 可比上期
+            ，可比上期
             {dateText(snapshot?.previousPeriod)}
             。新进／退出表示前十名单变化。
           </p>
@@ -88,7 +87,7 @@ function StockPanel({ code, date, section }: { code: string; date: string; secti
     );
   } else if (section === 'business') {
     const items = businessRows(rows('fina_mainbz'));
-    content = block('fina_mainbz', `主营构成 · ${dateText(items[0]?.end_date)}`, <ResearchTable rows={items} columns={[textColumn('bz_item', '主营项目', 260), textColumn('curr_type', '币种', 90), numberColumn('bz_sales', '主营收入（亿元）', 1e8), numberColumn('bz_profit', '主营利润（亿元）', 1e8), numberColumn('bz_cost', '主营成本（亿元）', 1e8), numberColumn('listed_share', '列示收入占比（%）'), numberColumn('profit_margin', '主营利润率（%）')]} />, '按观察日期前的最近报告期展示接口当前返回的构成。该接口没有公告日期，不能据此认定历史当时已知；收入占比仅在同币种、无缺失且无合计项目时按列示收入计算，不能替代公司总收入占比。');
+    content = block('fina_mainbz', `主营构成（${dateText(items[0]?.end_date)}）`, <ResearchTable rows={items} columns={[textColumn('bz_item', '主营项目', 260), textColumn('curr_type', '币种', 90), numberColumn('bz_sales', '主营收入（亿元）', 1e8), numberColumn('bz_profit', '主营利润（亿元）', 1e8), numberColumn('bz_cost', '主营成本（亿元）', 1e8), numberColumn('listed_share', '列示收入占比（%）'), numberColumn('profit_margin', '主营利润率（%）')]} />, '按观察日期前的最近报告期展示接口当前返回的构成。该接口没有公告日期，不能据此认定历史当时已知；收入占比仅在同币种、无缺失且无合计项目时按列示收入计算，不能替代公司总收入占比。');
   } else if (section === 'capital') {
     const stats = newest(rows('pledge_stat'), 'end_date');
     content = (
@@ -108,11 +107,9 @@ function StockPanel({ code, date, section }: { code: string; date: string; secti
         }[s.source] || s.source, null) : (
           <p key={s.source} className="live-research-note">
             {sourceLabels[s.source]}
-            {' '}
-            ·
-            {' '}
+            ，
             {s.rows.length ? `已取得 ${s.rows.length} 条记录` : '所选范围内接口未返回记录'}
-            {` · 获取于 ${beijingTime(s.fetchedAt)}`}
+            {`，获取于 ${beijingTime(s.fetchedAt)}`}
           </p>
         )))}
         {trend(items, [series('total_assets', '总资产'), series('total_liab', '总负债')], 'end_date')}
@@ -129,7 +126,7 @@ function StockPanel({ code, date, section }: { code: string; date: string; secti
             title: '调研资料', key: 'detail', width: 130, render: (_, r) => <InteractionButton intent="preview" onClick={() => setInspect(r)}>查看内容</InteractionButton>,
           }]}
         />, '展示观察日前120天的调研活动。调研日期是活动发生时间，接口未提供公开披露时间，不能用于还原历史当时可知信息。')}
-        <Drawer title={`${dateText(inspect?.surv_date)} · 机构调研资料`} open={!!inspect} onClose={() => setInspect(null)} width="min(760px, 100vw)" destroyOnClose>
+        <Drawer title={`机构调研资料（${dateText(inspect?.surv_date)}）`} open={!!inspect} onClose={() => setInspect(null)} width="min(760px, 100vw)" destroyOnClose>
           {inspect && (
           <>
             <Descriptions column={1} items={[{ key: 'org', label: '参与机构', children: inspect.rece_org || '—' }, { key: 'type', label: '机构类型', children: inspect.org_type || '—' }, { key: 'visitors', label: '机构参与人员', children: inspect.fund_visitors || '—' }, { key: 'people', label: '接待人员', children: inspect.comp_rece || '—' }]} />
@@ -165,8 +162,7 @@ export default function StockResearch({ code, date }: { code: string; date: stri
           <p className="live-research-note">
             观察日期
             {date}
-            {' '}
-            · 选择分区查询最新已发布资料
+            。选择分区查询最新已发布资料。
           </p>
           <Tabs activeKey={active} onChange={setActive} items={sections.map(([key, label]) => ({ key, label }))} />
           <StockPanel key={`${code}-${date}-${active}`} code={code} date={date} section={active} />

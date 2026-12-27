@@ -111,7 +111,7 @@ export default function Page() {
                     {item.content}
                   </Typography.Paragraph>
 )}
-                description={`${admin ? `${item.author} · ` : ''}最近更新 ${time(item.updatedAt)}`}
+                description={`${admin ? `${item.author}，` : ''}最近更新 ${time(item.updatedAt)}`}
               />
             </List.Item>
           )}
@@ -145,7 +145,7 @@ export default function Page() {
         <Spin spinning={detailLoading}>
           {detail && (
             <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-              <Card size="small" title={`${detail.author} · ${time(detail.createdAt)}`}>
+              <Card size="small" title={`${detail.author} 发表于 ${time(detail.createdAt)}`}>
                 <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{detail.content}</div>
               </Card>
               {detail.replies.map((reply) => (
