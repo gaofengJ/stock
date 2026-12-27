@@ -10,6 +10,7 @@ import { BacktestService } from './backtest/backtest.service';
 
 import { CandidateFinancialService } from './candidate-financial.service';
 import { CandidateRiskService } from './candidate-risk.service';
+import { ResearchService } from './research.service';
 import { StrategyService } from './strategy.service';
 import { TabItem } from './strategy.entity';
 import { StrategyListQueryDto, StrategyChartQueryDto } from './strategy.dto';
@@ -32,7 +33,15 @@ export class StrategyController {
     private financials: CandidateFinancialService,
     private backtests: BacktestService,
     private risks: CandidateRiskService,
+    private research: ResearchService,
   ) {}
+
+  @Permit('strategy:read')
+  @Get('/research')
+  @Header('Cache-Control', 'private, max-age=300')
+  researchReport() {
+    return this.research.report();
+  }
 
   @Permit('strategy:read')
   @Get('/comparison')

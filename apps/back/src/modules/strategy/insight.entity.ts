@@ -1,5 +1,6 @@
 import { Column, Entity, Index } from 'typeorm';
 import { CommonEntity } from '@/entity/common.entity';
+import type { FrozenDay } from './research.service';
 
 export interface StockInsight {
   code: string;
@@ -14,6 +15,7 @@ export interface StockInsight {
   >;
 }
 export interface SignalSnapshot {
+  research?: FrozenDay;
   version: string;
   parameters: object;
   ready: string[];
