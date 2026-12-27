@@ -142,6 +142,15 @@ class BacktestTest(unittest.TestCase):
         self.assertEqual(result["trades"][1]["pnl"], 50)
         self.assertEqual(result["summary"]["assets"], 10050)
 
+    def test_open_attribution_includes_payment_and_remaining_share_value(self):
+        job = tape(holding=20)
+        job["prices"][DAYS[2]][CODE][4] = 990
+        job["actions"] = {DAYS[2]: {CODE: [0.1, 0, 20250304]}}
+        result = run(job)
+        self.assertEqual(result["openPositions"][CODE], dict(marketValue=5000, pnl=50))
+        self.assertEqual(result["daily"][-1]["cash"] + 5000, result["summary"]["assets"])
+        self.assertEqual(run(tape())["openPositions"], {})
+
     def test_split_adjusts_sell_quantity(self):
         job = tape()
         job["prices"][DAYS[2]][CODE][4] = 833

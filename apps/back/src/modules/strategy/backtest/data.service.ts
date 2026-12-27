@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { createHash } from 'node:crypto';
+import { MARKET_INDEXES } from '../../analysis/market/market.constants';
 import { historicalSectorCodes } from '../../analysis/market/sector.utils';
 import { SectorService } from '../../analysis/market/sector.service';
 import { DailyService } from '../../source/daily/daily.service';
@@ -239,6 +240,38 @@ export class BacktestDataService {
     return signals;
   }
 
+  // Report-only attribution by end-date industry. Never feed these labels back
+  // into ranking or use the display service's earliest later snapshot.
+  async industryLabels(end: string, codes: Set<string>) {
+    const [snapshots, catalog, aliases] = await Promise.all([
+      this.sectors.snapshots(end, undefined, false, 'I'),
+      this.db.query<{ code: string; name: string }[]>(
+        "SELECT ts_code code,name FROM t_source_ths_sector WHERE type='I' AND ts_code LIKE '881%'",
+      ),
+      this.db.query<{ oldCode: string; newCode: string }[]>(
+        'SELECT old_code oldCode,new_code newCode FROM t_source_bse_mapping',
+      ),
+    ]);
+    const names = new Map(catalog.map((row) => [row.code, row.name]));
+    const canonical = new Map(aliases.map((row) => [row.oldCode, row.newCode]));
+    const labels: Record<
+      string,
+      { code: string; name: string; asOf: string } | null
+    > = {};
+    for (const snapshot of snapshots) {
+      const name = names.get(snapshot.tsCode);
+      if (!name || snapshot.asOf > end) continue;
+      for (const member of snapshot.members) {
+        const code = canonical.get(member.code) || member.code;
+        if (!codes.has(code)) continue;
+        if (labels[code] === undefined)
+          labels[code] = { code: snapshot.tsCode, name, asOf: snapshot.asOf };
+        else if (labels[code]?.code !== snapshot.tsCode) labels[code] = null;
+      }
+    }
+    return labels;
+  }
+
   async load(q: BacktestDto, progress: Progress) {
     progress('正在核对交易日和行情批次', 2);
     const { days, calendar } = await this.calendar(q);
@@ -362,14 +395,21 @@ export class BacktestDataService {
         if (i >= expiry && r[5] > 0 && r[1] > r[8]) needed.delete(c);
       }
     }
-    const index: { day: string; price: number }[] = await this.db.query(
-      "SELECT DATE_FORMAT(trade_date,'%Y-%m-%d') day,JSON_EXTRACT(data,'$.close') price FROM t_source_index_daily WHERE ts_code='000001.SH' AND trade_date IN (?)",
-      [days],
+    const index: { code: string; day: string; price: number }[] =
+      await this.db.query(
+        "SELECT ts_code code,DATE_FORMAT(trade_date,'%Y-%m-%d') day,JSON_EXTRACT(data,'$.close') price FROM t_source_index_daily WHERE ts_code IN (?) AND trade_date IN (?)",
+        [MARKET_INDEXES.map((r) => r.code), days],
+      );
+    const values = new Map(
+      index.map((r) => [`${r.code}/${r.day}`, Number(r.price)]),
     );
-    const values = new Map(index.map((r) => [r.day, Number(r.price)]));
-    const benchmark = days.every((d) => values.get(d)! > 0)
-      ? days.map((d) => values.get(d)!)
-      : null;
+    const benchmarks = MARKET_INDEXES.map(({ code, name }) => ({
+      code,
+      name: code === '000001.SH' ? '上证综指' : name,
+      prices: days.map((day) => values.get(`${code}/${day}`)!),
+    })).filter((series) => series.prices.every((price) => price > 0));
+    const benchmark =
+      benchmarks.find((series) => series.code === '000001.SH')?.prices ?? null;
     if (version !== (await this.revision(first, last)))
       throw new ConflictException('回测期间行情批次发生变化，请重新运行');
     const input: Replay = {
@@ -386,6 +426,7 @@ export class BacktestDataService {
       input,
       names,
       benchmark,
+      benchmarks,
       signalCount,
       breakdown,
       dataVersion: version,

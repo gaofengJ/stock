@@ -234,6 +234,13 @@ class Book:
         return dict(
             engine="RQAlpha 6.5.1",
             daily=self.daily,
+            openPositions={
+                code: dict(
+                    marketValue=self.marks[code] * lot["qty"] / 100,
+                    pnl=(self.marks[code] * lot["qty"] - lot["cost"]) / 100,
+                )
+                for code, lot in self.active.items()
+            },
             trades=self.trades,
             skips=self.skips,
             actions=self.payments,

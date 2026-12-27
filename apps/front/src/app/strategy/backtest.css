@@ -87,3 +87,5 @@
 .bt-validation .bt-settings p { margin: 0; }
 .bt-rolling table { min-width: 670px; }
 .bt-report, .bt-parameters, .bt-validation .bt-settings > div { min-width: 0; }
+
+.bt-attribution { margin: 10px 0 14px; }

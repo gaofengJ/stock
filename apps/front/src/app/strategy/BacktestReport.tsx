@@ -2,10 +2,12 @@
 
 import { ReactNode, useCallback, useState } from 'react';
 import {
-  Alert, Button, Segmented, Table, Tabs,
+  Alert, Button, Segmented, Select, Table, Tabs,
 } from 'antd';
+import SelectField from '@/components/SelectField';
 import CChart from '@/components/CChart';
 import { changeClass, numberText } from '@/utils/format';
+import AttributionTable from './AttributionTable';
 
 import {
   chartSequence, parameterChanges, parameterText, tradingStats,
@@ -27,6 +29,9 @@ export interface BacktestResult {
   summary: { assets: number; totalReturn: number; drawdown: number; closed: number; winRate: number | null; fees: number };
   daily: Day[];
   benchmark: number[] | null;
+  benchmarks?: { code: string; name: string; prices: number[] }[];
+  openPositions?: Record<string, { marketValue: number; pnl: number }>;
+  industries?: Record<string, { code: string; name: string; asOf: string } | null>;
   signalCount: number;
   generatedAt: string;
   dataVersion: string;
@@ -197,7 +202,7 @@ export function ExperimentComparison({
   );
 }
 
-function RollingReview({ result }: { result: BacktestResult }) {
+function RollingReview({ result, indexName }: { result: BacktestResult; indexName: string }) {
   return (
     <details className="bt-parameters">
       <summary>滚动收益和最差区间</summary>
@@ -205,7 +210,7 @@ function RollingReview({ result }: { result: BacktestResult }) {
         <table>
           <thead>
             <tr>
-              {['交易日数', '窗口数', '盈利占比', '跑赢上证综指', '最差收益', '最差区间'].map((label) => <th key={label}>{label}</th>)}
+              {['交易日数', '窗口数', '盈利占比', `跑赢${indexName}`, '最差收益', '最差区间'].map((label) => <th key={label}>{label}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -297,9 +302,14 @@ export default function BacktestReport({ result, onStock, validation }: {
   const [mode, setMode] = useState('return');
   const [tab, setTab] = useState('trades');
   const {
-    summary, daily, names, benchmark, trades, options, engine, signalCount,
+    summary, daily, names, trades, options, engine, signalCount,
   } = result;
   const last = daily[daily.length - 1];
+  const [selected, setSelected] = useState('000001.SH');
+  const choices = result.benchmarks ?? [];
+  const index = choices.find((v) => v.code === selected) ?? choices[0];
+  const benchmark = index?.prices ?? result.benchmark;
+  const indexName = index?.name ?? '上证综指';
   const reference = benchmark && (benchmark[benchmark.length - 1] / benchmark[0] - 1) * 100;
   const chart = useCallback(() => {
     const line = (name: string, values: number[], color: string) => ({
@@ -312,7 +322,7 @@ export default function BacktestReport({ result, onStock, validation }: {
     });
     const lines = mode === 'return' ? [line('策略收益', daily.map((r) => (r.assets / options.capital - 1) * 100), '#3989ed')]
       : [line('策略回撤', daily.map((r) => r.drawdown), '#da8752')];
-    if (benchmark && mode === 'return') lines.push(line('上证综指', benchmark.map((v) => (v / benchmark[0] - 1) * 100), '#9f95d7'));
+    if (benchmark && mode === 'return') lines.push(line(indexName, benchmark.map((v) => (v / benchmark[0] - 1) * 100), '#9f95d7'));
     return {
       animation: false,
       legend: { top: 0 },
@@ -324,7 +334,7 @@ export default function BacktestReport({ result, onStock, validation }: {
       tooltip: { trigger: 'axis', confine: true, valueFormatter: (v: number) => percent(v) },
       series: lines,
     };
-  }, [mode, daily, options.capital, benchmark]);
+  }, [mode, daily, options.capital, benchmark, indexName]);
   const chartOptions = {
     ...readStrategyOptions({ get: (key) => (options[key] == null ? null : String(options[key])) }),
     minTurnoverRateF: options.minTurnoverRateF,
@@ -338,7 +348,7 @@ export default function BacktestReport({ result, onStock, validation }: {
   const notes = events(result);
   const metrics = [
     ['累计收益', percent(summary.totalReturn), changeClass(summary.totalReturn)],
-    ['同期上证综指', percent(reference), changeClass(reference)],
+    [`同期${indexName}`, percent(reference), changeClass(reference)],
     ['超额收益（百分点）', reference == null ? '—' : numberText(summary.totalReturn - reference, 2, true)],
     ['平均收盘仓位', percent(stats.exposure)],
     ['最大回撤', percent(summary.drawdown)], ['已平仓胜率', percent(summary.winRate)],
@@ -355,10 +365,21 @@ export default function BacktestReport({ result, onStock, validation }: {
         <span>{`${signalCount.toLocaleString()} 个选股信号`}</span>
         {options.variant === 'optimized' && <span>{`${options.strategyType === 'volumeBreakout' ? '优化版 B' : '优化版'}，计划持有${options.holding}日`}</span>}
         <span>{engine}</span>
+        {choices.length > 1 && (
+          <SelectField label="比较基准">
+            <Select
+              aria-label="比较基准"
+              value={index.code}
+              options={choices.map(({ code, name }) => ({ value: code, label: name }))}
+              onChange={setSelected}
+              style={{ width: 132 }}
+            />
+          </SelectField>
+        )}
         <Button size="small" onClick={() => saveExperiment(result)}>保存完整回测</Button>
       </div>
       {!trades.length && <Alert type="info" showIcon message={signalCount ? '区间内没有成交，请检查买入条件、可用资金及未成交记录。' : '区间内没有符合策略的信号，资金保持空仓。'} />}
-      {!benchmark && <Alert type="warning" message="区间内上证综指数据不完整，仅展示策略结果。" />}
+      {!benchmark && <Alert type="warning" message="区间内缺少完整指数数据，仅展示策略结果。" />}
       <div className="bt-metrics">
         {metrics.map(([title, value, cls]) => (
           <div key={title}>
@@ -370,7 +391,7 @@ export default function BacktestReport({ result, onStock, validation }: {
       {validation}
       <details className="bt-parameters">
         <summary>指标口径、实验参数和行情批次</summary>
-        <p>超额收益为策略与同期上证综指的收益率之差。平均仓位按各交易日收盘持仓市值占总资产的比重计算，含空仓日。盈利因子为平仓总盈利除以总亏损绝对值，无亏损时不计算。连续亏损按平仓顺序统计。</p>
+        <p>超额收益为策略与所选指数同期收益率之差，只列出区间数据完整的指数。平均仓位按各交易日收盘持仓市值占总资产的比重计算，含空仓日。盈利因子为平仓总盈利除以总亏损绝对值，无亏损时不计算。连续亏损按平仓顺序统计。</p>
         <div className="bt-details">
           {Object.entries(options).map(([key, value]) => (
             <span key={key}>
@@ -382,7 +403,8 @@ export default function BacktestReport({ result, onStock, validation }: {
         </div>
         <p style={{ overflowWrap: 'anywhere' }}>{`规则版本 ${result.rulesVersion}，行情批次 ${result.dataVersion}，生成时间 ${new Date(result.generatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（北京时间）`}</p>
       </details>
-      {daily.length > 5 && <RollingReview result={result} />}
+      {daily.length > 5 && <RollingReview result={{ ...result, benchmark }} indexName={indexName} />}
+      {!!trades.length && <AttributionTable result={result} onStock={onStock} chartOptions={chartOptions} />}
       {result.signals && <SignalDetails result={result} />}
       <div className="bt-chart">
         <Segmented aria-label="图表指标" value={mode} onChange={setMode} options={[{ value: 'return', label: '累计收益' }, { value: 'drawdown', label: '回撤' }]} />

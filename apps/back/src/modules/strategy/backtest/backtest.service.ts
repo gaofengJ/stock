@@ -237,8 +237,15 @@ export class BacktestService {
     q: BacktestDto,
     progress: (message: string, percent: number) => void,
   ) {
-    const { input, names, benchmark, signalCount, breakdown, dataVersion } =
-      await this.market.load(q, progress);
+    const {
+      input,
+      names,
+      benchmark,
+      benchmarks,
+      signalCount,
+      breakdown,
+      dataVersion,
+    } = await this.market.load(q, progress);
     // Replaying a dividend can change subsequent share sizing and thus later holdings.
     for (let i = 0; i < 8; i += 1) {
       progress(i ? '正在核对权息和资金变化' : '正在运行 RQAlpha', 86 + i);
@@ -263,6 +270,13 @@ export class BacktestService {
           options: q,
           names,
           benchmark,
+          benchmarks,
+          industries: frame.trades.length
+            ? await this.market.industryLabels(
+                input.days.at(-1)!,
+                new Set(frame.trades.map((t) => t.code)),
+              )
+            : {},
           signalCount,
           dataVersion,
           rulesVersion: '2026-12-27.1',

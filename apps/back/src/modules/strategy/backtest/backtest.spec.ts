@@ -104,7 +104,13 @@ describe('backtest data', () => {
         if (sql.includes('SELECT DISTINCT ts_code')) return [{ code }];
         if (sql.includes('FROM t_source_daily')) return bars.get(params[0]);
         if (sql.includes('FROM t_source_index_daily'))
-          return days.map((day) => ({ day, price: 3100 }));
+          return [
+            ...days.map((day) => ({ code: '000001.SH', day, price: 3100 })),
+            ...days
+              .map((day, i) => ({ code: '000300.SH', day, price: 4000 + i }))
+              .reverse(),
+            { code: '000905.SH', day: days[1], price: 2000 },
+          ];
         return [];
       }),
     };
@@ -141,9 +147,48 @@ describe('backtest data', () => {
     );
     return { service, trends, daily, bars, calendar, snapshots };
   }
+  it('reports only unambiguous industries as of the end date and maps historical aliases', async () => {
+    const sectors = {
+      snapshots: async () => [
+        {
+          tsCode: '881001.TI',
+          asOf: days[0],
+          members: [{ code: 'old' }, { code: 'both' }],
+        },
+        { tsCode: '881002.TI', asOf: days[1], members: [{ code: 'both' }] },
+        { tsCode: '881003.TI', asOf: days[2], members: [{ code: 'future' }] },
+      ],
+    };
+    const db = {
+      query: async (sql: string) =>
+        sql.includes('bse_mapping')
+          ? [{ oldCode: 'old', newCode: code }]
+          : ['881001.TI', '881002.TI', '881003.TI'].map((key) => ({
+              code: key,
+              name: key,
+            })),
+    };
+    const service = new BacktestDataService(
+      db as any,
+      null as any,
+      null as any,
+      null as any,
+      null as any,
+      sectors as any,
+    );
+    expect(
+      await service.industryLabels(days[1], new Set([code, 'both', 'future'])),
+    ).toEqual({
+      [code]: { code: '881001.TI', name: '881001.TI', asOf: days[0] },
+      both: null,
+    });
+  });
   it('recomputes disjoint gaps separately, retains zero hits, and reuses valid results', async () => {
     const { service, trends } = setup();
-    const { input, benchmark } = await service.load(options(), jest.fn());
+    const { input, benchmark, benchmarks } = await service.load(
+      options(),
+      jest.fn(),
+    );
     expect(trends.history.mock.calls.map(([dates]) => dates)).toEqual([
       [days[0]],
       [days[2]],
@@ -153,6 +198,8 @@ describe('backtest data', () => {
       1000, 1000, 1100, 900, 1000, 100000, 100000000, 1100, 900,
     ]);
     expect(benchmark).toEqual([3100, 3100, 3100]);
+    expect(benchmarks.map((r) => r.code)).toEqual(['000001.SH', '000300.SH']);
+    expect(benchmarks[1].prices).toEqual([4000, 4001, 4002]);
     await service.load(options({ positions: 1 }), jest.fn());
     expect(trends.history).toHaveBeenCalledTimes(2);
   });

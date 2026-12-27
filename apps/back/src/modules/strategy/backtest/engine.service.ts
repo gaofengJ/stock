@@ -14,6 +14,7 @@ type Frame =
   | { missing: [string, string][] }
   | {
       engine: string;
+      openPositions: Record<string, { marketValue: number; pnl: number }>;
       daily: { date: string; positions: Record<string, number> }[];
       trades: { date: string; code: string; side: string }[];
       summary: object;
